@@ -1,0 +1,90 @@
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, path::PathBuf, sync::atomic::AtomicBool};
+
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Provider {
+    Codex,
+    Antigravity,
+}
+
+#[derive(Debug, Clone)]
+pub struct Source {
+    pub provider: Provider,
+    pub root: PathBuf,
+    pub exclusions: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Inventory {
+    pub entries: Vec<Entry>,
+    pub sources: Vec<Coverage>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    pub provider: Provider,
+    pub conversation_id: String,
+    pub project: Option<String>,
+    #[serde(serialize_with = "decimal_bytes")]
+    pub bytes: u64,
+    pub modified_at: Option<i64>,
+    pub paths: Vec<String>,
+    pub archived: Option<bool>,
+    pub mapping: Mapping,
+}
+
+pub fn decimal_bytes<S: serde::Serializer>(bytes: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(bytes)
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mapping {
+    Recorded,
+    NoMetadata,
+    Compressed,
+    ProviderUnverified,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Coverage {
+    pub provider: Provider,
+    pub recognized: bool,
+    pub issues: BTreeMap<&'static str, usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cancelled;
+
+pub fn scan(
+    sources: &[Source],
+    cancelled: &AtomicBool,
+    notify: impl FnMut(Provider, usize),
+) -> Result<Inventory, Cancelled> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::scan(sources, cancelled, notify)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (cancelled, notify);
+        Ok(Inventory {
+            entries: Vec::new(),
+            sources: sources
+                .iter()
+                .map(|source| Coverage {
+                    provider: source.provider,
+                    recognized: false,
+                    issues: BTreeMap::from([("unsupportedPlatform", 1)]),
+                })
+                .collect(),
+        })
+    }
+}

@@ -1,0 +1,14 @@
+{
+  "identifier": "main",
+  "description": "Read-only inventory and local AgentTrim settings",
+  "windows": ["main"],
+  "permissions": [
+    "allow-get-settings",
+    "allow-pick-source",
+    "allow-save-settings",
+    "allow-start-scan",
+    "allow-cancel-scan",
+    "allow-get-snapshot",
+    "allow-list-entries"
+  ]
+}

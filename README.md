@@ -3,11 +3,11 @@
 AgentTrim is a planned local-first desktop app for finding out how much space AI coding agents use, with a breakdown by provider, project, and conversation.
 
 > [!NOTE]
-> **Status: development preview for macOS, Windows, and Linux.** Preview installers are on the [Releases](https://github.com/ducthangqd1998/agenttrim/releases) page. Provider layouts are covered by synthetic fixtures. Compatibility on real installations is still being validated.
+> **Status: development preview for macOS, Windows, and Linux.** Preview installers are on the [Releases](https://github.com/ducthangqd1998/AgentTrim/releases) page. Provider layouts are covered by synthetic fixtures. Compatibility on real installations is still being validated.
 
 ## Install
 
-Download the installer for your OS from [Releases](https://github.com/ducthangqd1998/agenttrim/releases): a `.dmg` for macOS (Apple silicon or Intel), a `-setup.exe` or `.msi` for Windows, and a `.deb`, `.rpm`, or `.AppImage` for Linux. Preview builds are not signed yet. On macOS, open the app the first time with right-click › **Open**. On Windows, SmartScreen may ask you to confirm.
+Download the installer for your OS from [Releases](https://github.com/ducthangqd1998/AgentTrim/releases): a `.dmg` for macOS (Apple silicon or Intel), a `-setup.exe` or `.msi` for Windows, and a `.deb`, `.rpm`, or `.AppImage` for Linux. Preview builds are not signed yet. On macOS, open the app the first time with right-click › **Open**. On Windows, SmartScreen may ask you to confirm.
 
 Releases are built by the [Release workflow](.github/workflows/release.yml) when a `v*` tag that matches the version in `src-tauri/tauri.conf.json` is pushed. To build installers locally, run `pnpm tauri build`.
 

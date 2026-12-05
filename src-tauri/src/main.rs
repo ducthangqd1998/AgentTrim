@@ -1,10 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cleanup;
+mod retention;
 mod scan;
 mod settings;
 
+use cleanup::{plan_cleanup, run_cleanup};
+use retention::{plan_retention, run_auto_cleanup, run_retention};
 use scan::{cancel_scan, get_snapshot, list_entries, start_scan};
-use settings::{get_settings, pick_source, save_settings};
+use settings::{get_settings, pick_source, save_automation, save_retention, save_settings};
 use tauri::Manager;
 
 fn main() -> tauri::Result<()> {
@@ -24,7 +28,14 @@ fn main() -> tauri::Result<()> {
             start_scan,
             cancel_scan,
             get_snapshot,
-            list_entries
+            list_entries,
+            plan_cleanup,
+            run_cleanup,
+            plan_retention,
+            run_retention,
+            save_retention,
+            save_automation,
+            run_auto_cleanup
         ])
         .build(tauri::generate_context!())?
         .run(|app, event| {

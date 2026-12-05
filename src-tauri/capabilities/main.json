@@ -1,7 +1,9 @@
 {
   "identifier": "main",
-  "description": "Read-only inventory and local AgentTrim settings",
-  "windows": ["main"],
+  "description": "Storage inventory, provider-backed conversation cleanup and cleanup rules, local AgentTrim settings, and window dragging from the app chrome",
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "allow-get-settings",
     "allow-pick-source",
@@ -9,6 +11,15 @@
     "allow-start-scan",
     "allow-cancel-scan",
     "allow-get-snapshot",
-    "allow-list-entries"
+    "allow-list-entries",
+    "allow-plan-cleanup",
+    "allow-run-cleanup",
+    "allow-plan-retention",
+    "allow-run-retention",
+    "allow-save-retention",
+    "allow-save-automation",
+    "allow-run-auto-cleanup",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
   ]
 }

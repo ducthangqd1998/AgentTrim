@@ -1,3 +1,4 @@
+use crate::retention::{Automation, Policy, Schedule};
 use agenttrim_scanner::{Provider, Source};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -40,6 +41,12 @@ struct Settings {
     version: u32,
     sources: Vec<SourceSettings>,
     appearance: Appearance,
+    /// Cleanup rules by provider. Missing in settings saved before rules existed.
+    #[serde(default)]
+    retention: BTreeMap<Provider, Policy>,
+    /// When rules run without being applied by hand. Off unless the user turns it on.
+    #[serde(default)]
+    automation: Automation,
 }
 
 #[derive(Serialize)]
@@ -84,19 +91,38 @@ impl Store {
                     && !home.join(".gemini/antigravity").starts_with(candidate)
             })
             .unwrap_or_else(|| home.join(".codex"));
+        let default_antigravity = home.join(".gemini/antigravity");
+        let default_claude = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .map(PathBuf::from)
+            .filter(|candidate| {
+                valid_root(candidate, &home)
+                    && !candidate.starts_with(&default_codex)
+                    && !default_codex.starts_with(candidate)
+                    && !candidate.starts_with(&default_antigravity)
+                    && !default_antigravity.starts_with(candidate)
+            })
+            .unwrap_or_else(|| home.join(".claude"));
+        // Enable a default only when its folder exists, so a missing provider does not mark
+        // every scan as partial. The user can still enable it in Settings.
         let defaults = Settings {
             version: 1,
             sources: vec![
                 SourceSettings {
                     provider: Provider::Codex,
+                    enabled: default_codex.is_dir(),
                     root: default_codex,
-                    enabled: true,
                     exclusions: vec![],
                 },
                 SourceSettings {
                     provider: Provider::Antigravity,
-                    root: home.join(".gemini/antigravity"),
-                    enabled: true,
+                    enabled: default_antigravity.is_dir(),
+                    root: default_antigravity,
+                    exclusions: vec![],
+                },
+                SourceSettings {
+                    provider: Provider::Claude,
+                    enabled: default_claude.is_dir(),
+                    root: default_claude,
                     exclusions: vec![],
                 },
             ],
@@ -104,14 +130,34 @@ impl Store {
                 theme: Theme::System,
                 transparency: true,
             },
+            retention: BTreeMap::new(),
+            automation: Automation::default(),
         };
         let (settings, read_warning) = match fs::read(&path) {
             Ok(data) => match serde_json::from_slice::<Settings>(&data) {
-                Ok(settings)
-                    if settings.version == 1
-                        && validate_sources(&settings.sources, &home).is_ok() =>
-                {
-                    (settings, false)
+                Ok(mut settings) if settings.version == 1 => {
+                    // Settings saved before a provider existed gain its default source, disabled
+                    // when it would overlap a folder the user already chose.
+                    for default in &defaults.sources {
+                        if settings
+                            .sources
+                            .iter()
+                            .all(|source| source.provider != default.provider)
+                        {
+                            let mut added = default.clone();
+                            added.enabled &= settings.sources.iter().all(|source| {
+                                !source.enabled
+                                    || !(source.root.starts_with(&added.root)
+                                        || added.root.starts_with(&source.root))
+                            });
+                            settings.sources.push(added);
+                        }
+                    }
+                    if validate_sources(&settings.sources, &home).is_ok() {
+                        (settings, false)
+                    } else {
+                        (defaults, true)
+                    }
                 }
                 _ => (defaults, true),
             },
@@ -155,13 +201,44 @@ impl Store {
         Ok((inner.scope_revision, sources))
     }
 
-    pub fn if_current(&self, revision: u64, action: impl FnOnce()) -> bool {
-        let Ok(inner) = self.lock() else { return false };
-        if inner.scope_revision != revision {
-            return false;
-        }
-        action();
-        true
+    /// The cleanup rule for a provider. A provider without one has no rule.
+    pub fn policy(&self, provider: Provider) -> Result<Policy, String> {
+        let inner = self.lock()?;
+        Ok(inner
+            .settings
+            .retention
+            .get(&provider)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    /// Every saved rule, by provider.
+    pub fn policies(&self) -> Result<BTreeMap<Provider, Policy>, String> {
+        Ok(self.lock()?.settings.retention.clone())
+    }
+
+    pub fn automation(&self) -> Result<Automation, String> {
+        Ok(self.lock()?.settings.automation.clone())
+    }
+
+    /// Records an automatic run, so the next one waits for its schedule.
+    pub fn record_automation(&self, update: impl FnOnce(&mut Automation)) -> Result<(), String> {
+        let mut inner = self.lock()?;
+        let mut next = inner.settings.clone();
+        update(&mut next.automation);
+        self.persist(&next)?;
+        inner.settings = next;
+        Ok(())
+    }
+
+    /// Runs `action` while the scan scope is still at `revision`. `Ok(None)` means it moved on.
+    pub fn if_current<T>(
+        &self,
+        revision: u64,
+        action: impl FnOnce() -> T,
+    ) -> Result<Option<T>, String> {
+        let inner = self.lock()?;
+        Ok((inner.scope_revision == revision).then(action))
     }
 
     fn persist(&self, settings: &Settings) -> Result<(), String> {
@@ -203,19 +280,25 @@ fn valid_root(path: &Path, home: &Path) -> bool {
 }
 
 fn validate_sources(sources: &[SourceSettings], home: &Path) -> Result<(), String> {
-    let [left, right] = sources else {
-        return Err("Expected two provider sources.".into());
-    };
-    if left.provider == right.provider
-        || sources.iter().any(|source| !valid_root(&source.root, home))
+    let providers = [Provider::Codex, Provider::Antigravity, Provider::Claude];
+    if sources.len() != providers.len()
+        || providers
+            .iter()
+            .any(|provider| !sources.iter().any(|source| source.provider == *provider))
     {
+        return Err("Expected one source for each provider.".into());
+    }
+    if sources.iter().any(|source| !valid_root(&source.root, home)) {
         return Err("Choose a dedicated data folder for each provider.".into());
     }
-    if left.enabled
-        && right.enabled
-        && (left.root.starts_with(&right.root) || right.root.starts_with(&left.root))
-    {
-        return Err("Enabled source folders cannot overlap.".into());
+    let enabled: Vec<_> = sources.iter().filter(|source| source.enabled).collect();
+    for (index, left) in enabled.iter().enumerate() {
+        if enabled[index + 1..]
+            .iter()
+            .any(|right| left.root.starts_with(&right.root) || right.root.starts_with(&left.root))
+        {
+            return Err("Enabled source folders cannot overlap.".into());
+        }
     }
     for source in sources {
         if source.exclusions.len() > 64
@@ -310,4 +393,102 @@ pub fn save_settings(
     inner.settings = next;
     inner.read_warning = false;
     Ok(view(&inner))
+}
+
+#[tauri::command]
+pub fn save_retention(
+    store: State<'_, Store>,
+    provider: Provider,
+    policy: Policy,
+) -> Result<View, String> {
+    policy.validate()?;
+    let mut inner = store.lock()?;
+    if inner.read_warning {
+        return Err("Review and save a source before changing cleanup rules.".into());
+    }
+    let mut next = inner.settings.clone();
+    if policy == Policy::default() {
+        next.retention.remove(&provider);
+    } else {
+        next.retention.insert(provider, policy);
+    }
+    store.persist(&next)?;
+    // Rules decide what a cleanup removes, not what a scan reads: the scan scope stays.
+    inner.settings = next;
+    Ok(view(&inner))
+}
+
+#[tauri::command]
+pub fn save_automation(
+    store: State<'_, Store>,
+    schedule: Schedule,
+    low_space_gib: Option<u32>,
+) -> Result<View, String> {
+    if low_space_gib.is_some_and(|gib| !(1..=100_000).contains(&gib)) {
+        return Err("Choose a free space threshold between 1 GiB and 100,000 GiB.".into());
+    }
+    let mut inner = store.lock()?;
+    if inner.read_warning {
+        return Err("Review and save a source before changing cleanup rules.".into());
+    }
+    let mut next = inner.settings.clone();
+    next.automation.schedule = schedule;
+    next.automation.low_space_gib = low_space_gib;
+    store.persist(&next)?;
+    inner.settings = next;
+    Ok(view(&inner))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_saved_before_claude_gain_its_default_source() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().to_owned();
+        let path = home.join("settings.json");
+        let old = serde_json::json!({
+            "version": 1,
+            "sources": [
+                { "provider": "codex", "root": home.join(".codex"), "enabled": true, "exclusions": [] },
+                { "provider": "antigravity", "root": home.join(".gemini/antigravity"), "enabled": false, "exclusions": ["brain/x"] },
+            ],
+            "appearance": { "theme": "dark", "transparency": false },
+        });
+        fs::write(&path, old.to_string()).unwrap();
+        let store = Store::new(path, home.clone());
+        let inner = store.lock().unwrap();
+        assert!(!inner.read_warning);
+        let sources = &inner.settings.sources;
+        assert_eq!(sources.len(), 3);
+        assert_eq!(sources[1].exclusions, [PathBuf::from("brain/x")]);
+        assert!(sources[2].provider == Provider::Claude);
+        assert_eq!(sources[2].root, home.join(".claude"));
+        // Missing folder: present but not enabled, so it does not mark scans partial.
+        assert!(!sources[2].enabled);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn enabled_sources_cannot_overlap() {
+        let home = Path::new("/home/me");
+        let source = |provider, root: &str, enabled| SourceSettings {
+            provider,
+            root: PathBuf::from(root),
+            enabled,
+            exclusions: vec![],
+        };
+        let sources = |claude_root, enabled| {
+            vec![
+                source(Provider::Codex, "/home/me/.codex", true),
+                source(Provider::Antigravity, "/home/me/.gemini/antigravity", true),
+                source(Provider::Claude, claude_root, enabled),
+            ]
+        };
+        assert!(validate_sources(&sources("/home/me/.claude", true), home).is_ok());
+        assert!(validate_sources(&sources("/home/me/.codex/claude", true), home).is_err());
+        assert!(validate_sources(&sources("/home/me/.codex/claude", false), home).is_ok());
+        assert!(validate_sources(&sources("/home/me/.claude", true)[..2], home).is_err());
+    }
 }

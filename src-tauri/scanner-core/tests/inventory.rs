@@ -50,6 +50,34 @@ fn rel(path: &str) -> String {
     path.replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
+/// Where the fixtures' projects live: an absolute path on the OS the tests run on. A path
+/// without a drive is not absolute on Windows, so the scanner would not label it.
+#[cfg(not(windows))]
+const WORK: &str = "/work";
+#[cfg(windows)]
+const WORK: &str = r"C:\work";
+
+/// The label the scanner gives the project folder `name` under WORK.
+fn work(name: &str) -> String {
+    format!("{WORK}{}{name}", std::path::MAIN_SEPARATOR)
+}
+
+/// A Codex rollout header recording the folder `name` under WORK as the working directory.
+fn codex_header(name: &str) -> Vec<u8> {
+    let cwd = serde_json::to_string(&work(name)).unwrap();
+    format!("{{\"type\":\"session_meta\",\"payload\":{{\"cwd\":{cwd}}}}}\n").into_bytes()
+}
+
+/// A file URI for the folder `encoded` under WORK, as Antigravity records it.
+fn work_uri(encoded: &str) -> String {
+    let base = if cfg!(windows) {
+        "file:///C:/work"
+    } else {
+        "file:///work"
+    };
+    format!("{base}/{encoded}")
+}
+
 fn session(id: &str) -> String {
     format!("rollout-2026-11-20T01-02-03-{id}.jsonl")
 }
@@ -59,15 +87,15 @@ fn baseline_totals_and_project_mapping() {
     let temp = tempdir();
     let codex = temp.path().join("codex");
     let ag = temp.path().join("antigravity");
-    let header = b"{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/work/atlas\"}}\n";
+    let header = codex_header("atlas");
     write(
         &codex.join("sessions/2026/11/20").join(session(ID)),
-        header,
+        &header,
         192,
     );
     write(
         &codex.join("archived_sessions").join(session(ID_OTHER)),
-        header,
+        &header,
         256,
     );
     write(
@@ -101,7 +129,7 @@ fn baseline_totals_and_project_mapping() {
         result
             .entries
             .iter()
-            .filter(|entry| entry.project.as_deref() == Some("/work/atlas"))
+            .filter(|entry| entry.project.as_deref() == Some(work("atlas").as_str()))
             .map(|entry| entry.bytes)
             .sum::<u64>(),
         448
@@ -129,11 +157,7 @@ fn baseline_totals_and_project_mapping() {
 fn groups_plain_and_compressed_but_measures_both_files() {
     let root = tempdir();
     let plain = root.path().join("sessions").join(session(ID));
-    write(
-        &plain,
-        b"{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/work/atlas\"}}\n",
-        140,
-    );
+    write(&plain, &codex_header("atlas"), 140);
     write(&plain.with_extension("jsonl.zst"), b"", 42);
     write(
         &root
@@ -162,7 +186,7 @@ fn groups_plain_and_compressed_but_measures_both_files() {
         .unwrap();
     assert_eq!(pair.bytes, 182);
     assert_eq!(pair.paths.len(), 2);
-    assert_eq!(pair.project.as_deref(), Some("/work/atlas"));
+    assert_eq!(pair.project.as_deref(), Some(work("atlas").as_str()));
     assert_eq!(compressed.bytes, 60);
     assert!(matches!(compressed.mapping, Mapping::Compressed));
 }
@@ -270,7 +294,7 @@ fn maps_antigravity_projects_from_conversation_summaries_db() {
     .unwrap();
     conn.execute(
         "INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?1, ?2)",
-        [ID, "[\"file:///work/demo%20app\"]"],
+        [ID, &format!("[\"{}\"]", work_uri("demo%20app"))],
     )
     .unwrap();
     drop(conn);
@@ -291,7 +315,7 @@ fn maps_antigravity_projects_from_conversation_summaries_db() {
         .iter()
         .find(|entry| entry.conversation_id == ID_OTHER)
         .unwrap();
-    assert_eq!(mapped.project.as_deref(), Some("/work/demo app"));
+    assert_eq!(mapped.project.as_deref(), Some(work("demo app").as_str()));
     assert!(matches!(mapped.mapping, Mapping::Recorded));
     assert!(unmapped.project.is_none());
     assert!(matches!(unmapped.mapping, Mapping::ProviderUnverified));
@@ -328,10 +352,10 @@ fn reads_wal_summaries_without_touching_provider_sidecars() {
     let conn = summaries(&db);
     conn.pragma_update(None, "journal_mode", "WAL").unwrap();
     conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
-    insert(&conn, ID, "file:///work/checkpointed");
+    insert(&conn, ID, &work_uri("checkpointed"));
     conn.pragma_update(None, "wal_checkpoint", "TRUNCATE")
         .unwrap();
-    insert(&conn, ID_OTHER, "file:///work/in-wal");
+    insert(&conn, ID_OTHER, &work_uri("in-wal"));
     let sidecars = |suffix: &str| {
         fs::read(
             root.path()
@@ -356,7 +380,7 @@ fn reads_wal_summaries_without_touching_provider_sidecars() {
             .project
             .clone()
     };
-    assert_eq!(project(ID).as_deref(), Some("/work/checkpointed"));
+    assert_eq!(project(ID).as_deref(), Some(work("checkpointed").as_str()));
     assert_eq!(project(ID_OTHER), None);
     assert_eq!(sidecars("-wal"), wal);
     assert_eq!(sidecars("-shm"), shm);
@@ -509,8 +533,9 @@ fn groups_claude_transcripts_subagents_and_file_history_by_session() {
     let root = tempdir();
     let folder = root.path().join("projects/-work-atlas");
     // The first records carry no working directory; a later one does.
-    let header = b"{\"type\":\"queue-operation\"}\n{\"type\":\"user\",\"cwd\":\"/work/atlas\"}\n";
-    write(&folder.join(format!("{ID}.jsonl")), header, 100);
+    let cwd = serde_json::to_string(&work("atlas")).unwrap();
+    let header = format!("{{\"type\":\"queue-operation\"}}\n{{\"type\":\"user\",\"cwd\":{cwd}}}\n");
+    write(&folder.join(format!("{ID}.jsonl")), header.as_bytes(), 100);
     write(&folder.join(ID).join("subagents/agent-a1.jsonl"), b"", 40);
     write(&folder.join(ID).join("tool-results/out.txt"), b"", 7);
     write(
@@ -551,7 +576,7 @@ fn groups_claude_transcripts_subagents_and_file_history_by_session() {
     assert_eq!(result.entries.len(), 3);
     let main = find(ID);
     assert_eq!(main.bytes, 150);
-    assert_eq!(main.project.as_deref(), Some("/work/atlas"));
+    assert_eq!(main.project.as_deref(), Some(work("atlas").as_str()));
     assert!(matches!(main.mapping, Mapping::Recorded));
     assert_eq!(
         main.paths,
@@ -561,7 +586,10 @@ fn groups_claude_transcripts_subagents_and_file_history_by_session() {
             rel(&format!("projects/-work-atlas/{ID}")),
         ]
     );
-    assert_eq!(find(ID_OTHER).project.as_deref(), Some("/work/atlas"));
+    assert_eq!(
+        find(ID_OTHER).project.as_deref(),
+        Some(work("atlas").as_str())
+    );
     let orphan = find(ID_INVALID);
     assert_eq!(orphan.bytes, 5);
     assert!(orphan.project.is_none());

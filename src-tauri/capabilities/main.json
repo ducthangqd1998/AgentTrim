@@ -17,6 +17,7 @@
     "allow-plan-retention",
     "allow-run-retention",
     "allow-save-retention",
+    "allow-save-project-rule",
     "allow-save-automation",
     "allow-run-auto-cleanup",
     "core:window:allow-start-dragging",

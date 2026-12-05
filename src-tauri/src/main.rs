@@ -8,7 +8,9 @@ mod settings;
 use cleanup::{plan_cleanup, run_cleanup};
 use retention::{plan_retention, run_auto_cleanup, run_retention};
 use scan::{cancel_scan, get_snapshot, list_entries, start_scan};
-use settings::{get_settings, pick_source, save_automation, save_retention, save_settings};
+use settings::{
+    get_settings, pick_source, save_automation, save_project_rule, save_retention, save_settings,
+};
 use tauri::Manager;
 
 fn main() -> tauri::Result<()> {
@@ -34,6 +36,7 @@ fn main() -> tauri::Result<()> {
             plan_retention,
             run_retention,
             save_retention,
+            save_project_rule,
             save_automation,
             run_auto_cleanup
         ])

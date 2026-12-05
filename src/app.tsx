@@ -56,6 +56,7 @@ import {
   sample,
   samplePage,
   saveAutomation,
+  saveProjectRule,
   saveRetention,
   saveSettings,
   startScan,
@@ -73,6 +74,7 @@ import type {
   Labeler,
   Page,
   Policy,
+  ProjectRule,
   Progress,
   Provider,
   RetentionPlan,
@@ -340,6 +342,14 @@ export function App() {
     settings.retention?.[id] ?? emptyPolicy;
   async function savePolicy(id: Provider, policy: Policy) {
     setSettings(await saveRetention(id, policy));
+  }
+  const projectRules = settings.projects ?? {};
+  // A project's own age deletes under any provider, even one without a rule.
+  const projectAges = Object.values(projectRules).some(
+    (rule) => rule.kind === "maxAge",
+  );
+  async function saveRule(project: string, rule: ProjectRule | null) {
+    setSettings(await saveProjectRule(project, rule));
   }
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(
     null,
@@ -962,17 +972,24 @@ export function App() {
                         provider={source.provider}
                         policy={policyOf(source.provider)}
                         enabled={source.enabled}
+                        projectAges={projectAges}
+                        rulesKey={JSON.stringify(projectRules)}
                         scanId={snapshot && !demo ? snapshot.scanId : null}
                         onChange={(policy) => savePolicy(source.provider, policy)}
                         onReview={() => setRuleDialog(source.provider)}
                       />
                     ))}
+                    <ProjectRulesRow
+                      rules={projectRules}
+                      groups={snapshot && !demo ? snapshot.groups : null}
+                      onChange={saveRule}
+                    />
                     <AutomationRow
                       automation={settings.automation ?? defaults.automation}
                       hasRules={settings.sources.some(
                         (source) =>
                           source.enabled &&
-                          isActive(policyOf(source.provider)),
+                          (projectAges || isActive(policyOf(source.provider))),
                       )}
                       onChange={async (schedule, lowSpaceGib) =>
                         setSettings(await saveAutomation(schedule, lowSpaceGib))
@@ -982,8 +999,9 @@ export function App() {
                   <p class="settings-footnote">
                     The {KEEP_NEWEST} newest conversations of each project,
                     anything changed in the last day, and projects you keep are
-                    never deleted. To keep a project, open it and choose Keep.
-                    Every deletion leaves a backup in the Trash.
+                    never deleted. To keep a project or give it its own age,
+                    open it and choose its cleanup. Every deletion leaves a
+                    backup in the Trash.
                   </p>
                 </section>
               )}
@@ -991,6 +1009,7 @@ export function App() {
                 <RetentionDialog
                   provider={ruleDialog}
                   policy={policyOf(ruleDialog)}
+                  projectAges={projectAges}
                   scanId={snapshot.scanId}
                   onClose={() => setRuleDialog(null)}
                   onDone={(result) => {
@@ -1010,22 +1029,14 @@ export function App() {
               heading={detailHeading}
               busy={scanning}
               onCleaned={(result) => void scan(cleanupNotice(result))}
-              kept={
-                group.project !== null &&
-                policyOf(group.provider).pinned.includes(group.project)
+              rule={
+                group.project === null
+                  ? null
+                  : (projectRules[group.project] ?? null)
               }
-              onToggleKeep={
+              onRuleChange={
                 desktop && !demo && group.project !== null
-                  ? async () => {
-                      const policy = policyOf(group.provider);
-                      const project = group.project as string;
-                      await savePolicy(group.provider, {
-                        ...policy,
-                        pinned: policy.pinned.includes(project)
-                          ? policy.pinned.filter((path) => path !== project)
-                          : [...policy.pinned, project],
-                      });
-                    }
+                  ? (rule) => saveRule(group.project as string, rule)
                   : undefined
               }
             />
@@ -1426,8 +1437,8 @@ function ProjectDetail({
   heading,
   busy,
   onCleaned,
-  kept,
-  onToggleKeep,
+  rule,
+  onRuleChange,
 }: {
   group: Group;
   label: string;
@@ -1437,12 +1448,11 @@ function ProjectDetail({
   /** A scan is running; cleanup waits for it. */
   busy: boolean;
   onCleaned: (report: CleanupReport) => void;
-  /** Cleanup rules never touch this project. */
-  kept: boolean;
-  /** Absent when the project cannot be kept: no path, or no desktop app. */
-  onToggleKeep?: () => Promise<void>;
+  /** The project's own cleanup rule; null when its provider's rule applies. */
+  rule: ProjectRule | null;
+  /** Absent when the project cannot have a rule: no path, or no desktop app. */
+  onRuleChange?: (rule: ProjectRule | null) => Promise<void>;
 }) {
-  const [keeping, setKeeping] = useState(false);
   const [sort, setSort] = useState<Sort>("size");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [cleanup, setCleanup] = useState<CleanupSelection | null>(null);
@@ -1452,6 +1462,13 @@ function ProjectDetail({
   const [error, setError] = useState("");
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const groupBytes = BigInt(group.bytes);
+  // A project rule follows the path, so it also covers this project under other providers.
+  const elsewhere = report.groups
+    .filter(
+      (other) =>
+        other.project === group.project && other.provider !== group.provider,
+    )
+    .map((other) => providerNames[other.provider]);
 
   function copyPath(path: string) {
     if (!navigator.clipboard) return;
@@ -1499,27 +1516,27 @@ function ProjectDetail({
             ) : (
               <span class="detail-path-empty">Project path unavailable</span>
             )}
-            {onToggleKeep && (
-              <button
-                type="button"
-                class={`keep-btn${kept ? " active" : ""}`}
-                aria-pressed={kept}
-                disabled={keeping}
-                title={
-                  kept
-                    ? "Cleanup rules never delete this project's conversations. Click to allow them again."
-                    : "Keep this project out of cleanup rules"
-                }
-                onClick={() => {
-                  setKeeping(true);
-                  void onToggleKeep()
-                    .catch((failure) => setError(String(failure)))
-                    .finally(() => setKeeping(false));
-                }}
+            {onRuleChange && (
+              <span
+                class={`project-rule${rule ? " custom" : ""}`}
+                title="Cleanup rules for this project, under every provider"
               >
-                <Pin size={11} aria-hidden="true" />
-                <span>{kept ? "Kept" : "Keep"}</span>
-              </button>
+                <Dropdown
+                  label="Cleanup rules for this project"
+                  value={ruleValue(rule)}
+                  options={projectRuleOptions}
+                  onChange={(value) =>
+                    void onRuleChange(parseRuleValue(value)).catch((failure) =>
+                      setError(String(failure)),
+                    )
+                  }
+                />
+              </span>
+            )}
+            {onRuleChange && rule && elsewhere.length > 0 && (
+              <span class="project-rule-scope">
+                Also applies to {elsewhere.join(" and ")}
+              </span>
             )}
           </div>
         </div>
@@ -1992,10 +2009,17 @@ const isActive = (policy: Policy) =>
   policy.maxAgeDays !== null || policy.maxMib !== null;
 
 /** What a rule does, in words: "not modified in 30 days, then the oldest until … 5 GiB". */
-function describeRule(policy: Policy, provider: Provider) {
+function describeRule(
+  policy: Policy,
+  provider: Provider,
+  projectAges: boolean,
+) {
   const parts: string[] = [];
   if (policy.maxAgeDays !== null)
-    parts.push(`not modified in ${ageLabel(policy.maxAgeDays)}`);
+    parts.push(
+      `not modified in ${ageLabel(policy.maxAgeDays)}${projectAges ? " or their project's own age" : ""}`,
+    );
+  else if (projectAges) parts.push("past their project's own age");
   if (policy.maxMib !== null)
     parts.push(
       `${parts.length ? "then " : ""}the oldest until ${providerNames[provider]} uses at most ${sizeLabel(policy.maxMib)}`,
@@ -2003,11 +2027,154 @@ function describeRule(policy: Policy, provider: Provider) {
   return parts.join(", ");
 }
 
+/** A project rule as a dropdown value: "rules", "keep", or "age:30". */
+const ruleValue = (rule: ProjectRule | null) =>
+  !rule ? "rules" : rule.kind === "keep" ? "keep" : `age:${rule.days}`;
+const parseRuleValue = (value: string): ProjectRule | null =>
+  value === "rules"
+    ? null
+    : value === "keep"
+      ? { kind: "keep" }
+      : { kind: "maxAge", days: Number(value.slice(4)) };
+const projectRuleOptions: readonly SelectOption<string>[] = [
+  { value: "rules", label: "Cleanup rules apply" },
+  { value: "keep", label: "Always keep" },
+  ...ageChoices.map((days) => ({
+    value: `age:${days}`,
+    label: `Delete after ${ageLabel(days)}`,
+  })),
+];
+
+/** Projects with their own rule, with a way to return each to its provider's rule. */
+function ProjectRulesRow({
+  rules,
+  groups,
+  onChange,
+}: {
+  rules: Record<string, ProjectRule>;
+  /** The last real scan's groups, to tell which projects it still found. */
+  groups: Group[] | null;
+  onChange: (project: string, rule: ProjectRule | null) => Promise<void>;
+}) {
+  const optionsId = useId();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const entries = Object.entries(rules).sort(([left], [right]) =>
+    left.localeCompare(right),
+  );
+  const found = new Map<string, Provider[]>();
+  for (const group of groups ?? []) {
+    if (group.project === null || !rules[group.project]) continue;
+    found.set(group.project, [
+      ...(found.get(group.project) ?? []),
+      group.provider,
+    ]);
+  }
+  const kept = entries.filter(([, rule]) => rule.kind === "keep").length;
+  const aged = entries.length - kept;
+  const parts = [
+    kept && `${kept.toLocaleString()} kept`,
+    aged && `${aged.toLocaleString()} with their own age`,
+  ].filter(Boolean);
+
+  async function change(project: string, rule: ProjectRule | null) {
+    setBusy(project);
+    setError("");
+    try {
+      await onChange(project, rule);
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <li class={`source-row${open ? " open" : ""}`}>
+      <div class="source-main">
+        <Pin size={18} class="automation-icon" aria-hidden="true" />
+        <div class="source-copy">
+          <strong>Project exceptions</strong>
+          <span class="rule-preview">
+            {entries.length
+              ? `${parts.join(", ")}.`
+              : "None. Open a project to keep it or give it its own age."}
+          </span>
+        </div>
+        {entries.length > 0 && (
+          <button
+            type="button"
+            class="disclosure-btn"
+            aria-expanded={open}
+            aria-controls={optionsId}
+            onClick={() => setOpen(!open)}
+          >
+            <span>Show</span>
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {error && (
+        <p class="feedback-error rule-note" role="alert">
+          {error}
+        </p>
+      )}
+      {open && entries.length > 0 && (
+        <ul class="source-options project-rules" id={optionsId}>
+          {entries.map(([project, rule]) => {
+            const providers = found.get(project);
+            return (
+              <li key={project} class="project-rule-item">
+                <div class="project-rule-copy">
+                  <code class="path" title={project}>
+                    <bdi>{shortPath(project)}</bdi>
+                  </code>
+                  {providers ? (
+                    <span class="project-rule-providers">
+                      {providers.map((provider) => (
+                        <ProviderIcon
+                          key={provider}
+                          provider={provider}
+                          size={12}
+                        />
+                      ))}
+                    </span>
+                  ) : (
+                    groups && (
+                      <span class="project-rule-missing">
+                        Not in the last scan
+                      </span>
+                    )
+                  )}
+                </div>
+                <span class={`project-rule${busy === project ? " busy" : ""}`}>
+                  <Dropdown
+                    label={`Cleanup rules for ${shortPath(project)}`}
+                    value={ruleValue(rule)}
+                    options={projectRuleOptions}
+                    align="right"
+                    onChange={(value) =>
+                      void change(project, parseRuleValue(value))
+                    }
+                  />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 /** One provider's cleanup rule: an age limit, a size limit, and a live preview. */
 function RuleRow({
   provider,
   policy,
   enabled,
+  projectAges,
+  rulesKey,
   scanId,
   onChange,
   onReview,
@@ -2015,6 +2182,10 @@ function RuleRow({
   provider: Provider;
   policy: Policy;
   enabled: boolean;
+  /** Some project has its own age, which applies here even without a rule. */
+  projectAges: boolean;
+  /** Changes whenever a project rule does, so the preview refreshes. */
+  rulesKey: string;
   /** The snapshot to preview against, or null before a real scan. */
   scanId: number | null;
   onChange: (policy: Policy) => Promise<void>;
@@ -2023,7 +2194,7 @@ function RuleRow({
   const [plan, setPlan] = useState<RetentionPlan | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const key = JSON.stringify(policy);
+  const key = JSON.stringify(policy) + rulesKey;
   useEffect(() => {
     setPlan(null);
     setError("");
@@ -2053,12 +2224,16 @@ function RuleRow({
   const name = providerNames[provider];
   let preview: string;
   if (!enabled) preview = "Include this source in scans to use a rule.";
-  else if (!active) preview = "Off. Conversations stay until you delete them.";
+  else if (!active && !projectAges)
+    preview = "Off. Conversations stay until you delete them.";
   else if (scanId === null) preview = "Scan to preview what this rule deletes.";
   else if (!plan) preview = "Checking…";
-  else if (!plan.count) preview = "Nothing to delete now.";
+  else if (!plan.count)
+    preview = active
+      ? "Nothing to delete now."
+      : "Off. Conversations stay until you delete them.";
   else
-    preview = `Would delete ${plan.count.toLocaleString()} ${plan.count === 1 ? "conversation" : "conversations"} (${formatSize(plan.bytes)}) from ${plan.projects.length.toLocaleString()} ${plan.projects.length === 1 ? "project" : "projects"}.`;
+    preview = `${active ? "Would delete" : "Off, but projects with their own age would delete"} ${plan.count.toLocaleString()} ${plan.count === 1 ? "conversation" : "conversations"} (${formatSize(plan.bytes)}) from ${plan.projects.length.toLocaleString()} ${plan.projects.length === 1 ? "project" : "projects"}.`;
   const ownAge = plan?.providerAgeDays ?? null;
   return (
     <li class="source-row rule-row">
@@ -2103,18 +2278,11 @@ function RuleRow({
       <div class="source-meta rule-meta">
         <p class="rule-preview" aria-live="polite">
           {saving ? "Saving…" : preview}
-          {plan && plan.count > 0 && plan.overCap && active && (
-            <> The newest conversations of each project keep it above the limit.</>
-          )}
-          {policy.pinned.length > 0 && (
-            <>
-              {" "}
-              {policy.pinned.length.toLocaleString()} kept{" "}
-              {policy.pinned.length === 1 ? "project" : "projects"}.
-            </>
+          {plan && plan.overCap && policy.maxMib !== null && (
+            <> The conversations it keeps stay above the limit.</>
           )}
         </p>
-        {plan && plan.count > 0 && active && (
+        {plan && plan.count > 0 && (
           <button
             type="button"
             class="pill-btn"
@@ -2247,12 +2415,14 @@ function AutomationRow({
 function RetentionDialog({
   provider,
   policy,
+  projectAges,
   scanId,
   onClose,
   onDone,
 }: {
   provider: Provider;
   policy: Policy;
+  projectAges: boolean;
   scanId: number;
   onClose: () => void;
   onDone: (report: CleanupReport) => void;
@@ -2310,7 +2480,8 @@ function RetentionDialog({
       {plan && count > 0 && (
         <>
           <p>
-            Conversations {describeRule(policy, provider)}. Frees about{" "}
+            Conversations {describeRule(policy, provider, projectAges)}. Frees
+            about{" "}
             <strong>{formatSize(plan.bytes)}</strong> once you empty the
             Trash.
           </p>

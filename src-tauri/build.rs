@@ -12,6 +12,7 @@ fn main() {
         "plan_retention",
         "run_retention",
         "save_retention",
+        "save_project_rule",
         "save_automation",
         "run_auto_cleanup",
     ]);

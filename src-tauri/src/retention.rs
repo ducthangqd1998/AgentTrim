@@ -4,12 +4,17 @@
 //! `SystemMaxUse`. Applying a rule runs the same provider cleanup as a manual delete, with its
 //! backup in the Trash. Some conversations are never selected, whatever the rule says:
 //!
-//! - every conversation in a pinned project;
+//! - every conversation in a project the user keeps;
 //! - the newest `KEEP_NEWEST` conversations of each project, so a rule never empties one;
 //! - anything modified in the last `GRACE_SECONDS`, which may still be in use;
 //! - anything without a modification time, whose age is unknown.
 //!
 //! A rule with neither limit selects nothing.
+//!
+//! A project can override its provider's rule with a `ProjectRule`, keyed by its path so one
+//! exception covers every provider: keep it, or delete its conversations after its own age.
+//! The size cap stays per provider; a project with its own age only loses conversations
+//! sooner or later than the rest. The safeguards above still apply to it.
 //!
 //! Rules can also run on a schedule the user turns on: when AgentTrim opens, or once a day
 //! while it is open, optionally only when a source's volume is low on free space. The app
@@ -44,15 +49,49 @@ pub struct Policy {
     pub max_age_days: Option<u32>,
     /// Delete the oldest conversations until the provider uses at most this many MiB.
     pub max_mib: Option<u64>,
-    /// Project paths the rule never touches.
-    pub pinned: Vec<String>,
+}
+
+const MAX_DAYS: u32 = 3650;
+/// The most projects that can have their own rule.
+pub const MAX_PROJECT_RULES: usize = 512;
+
+/// A project's exception to its provider's rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ProjectRule {
+    /// No rule ever deletes this project's conversations.
+    Keep,
+    /// Delete this project's conversations not modified for this many days, in place of the
+    /// provider's age limit.
+    MaxAge { days: u32 },
+}
+
+impl ProjectRule {
+    pub fn validate(&self, project: &str) -> Result<(), String> {
+        if project.is_empty() || project.len() > 4096 {
+            return Err("Choose a project with a path.".into());
+        }
+        match self {
+            Self::MaxAge { days } if !(1..=MAX_DAYS).contains(days) => {
+                Err("Choose an age between 1 day and 10 years.".into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Whether any project rule can delete something even without a provider rule.
+pub fn deletes_by_itself(projects: &BTreeMap<String, ProjectRule>) -> bool {
+    projects
+        .values()
+        .any(|rule| matches!(rule, ProjectRule::MaxAge { .. }))
 }
 
 impl Policy {
     pub fn validate(&self) -> Result<(), String> {
         if self
             .max_age_days
-            .is_some_and(|days| !(1..=3650).contains(&days))
+            .is_some_and(|days| !(1..=MAX_DAYS).contains(&days))
         {
             return Err("Choose an age between 1 day and 10 years.".into());
         }
@@ -61,14 +100,6 @@ impl Policy {
             .is_some_and(|mib| !(1..=100 * 1024 * 1024).contains(&mib))
         {
             return Err("Choose a size limit between 1 MiB and 100 TiB.".into());
-        }
-        if self.pinned.len() > 256
-            || self
-                .pinned
-                .iter()
-                .any(|path| path.is_empty() || path.len() > 4096)
-        {
-            return Err("Pin up to 256 projects.".into());
         }
         Ok(())
     }
@@ -86,24 +117,33 @@ pub struct Selected {
     pub over_cap: bool,
 }
 
-/// Selects the entries `policy` would delete at time `now` (seconds since the epoch).
-pub fn select(entries: &[Entry], policy: &Policy, now: i64) -> Selected {
-    if !policy.is_active() {
+/// Selects the entries `policy` and the `projects` exceptions would delete at time `now`
+/// (seconds since the epoch).
+pub fn select(
+    entries: &[Entry],
+    policy: &Policy,
+    projects: &BTreeMap<String, ProjectRule>,
+    now: i64,
+) -> Selected {
+    if !policy.is_active() && !deletes_by_itself(projects) {
         return Selected::default();
     }
-    let mut projects = BTreeMap::<Option<&str>, Vec<&Entry>>::new();
+    let mut groups = BTreeMap::<Option<&str>, Vec<&Entry>>::new();
     for entry in entries {
-        projects
+        groups
             .entry(entry.project.as_deref())
             .or_default()
             .push(entry);
     }
     let recent = now.saturating_sub(GRACE_SECONDS);
-    let mut eligible = Vec::new();
-    for (project, mut list) in projects {
-        if project.is_some_and(|path| policy.pinned.iter().any(|pinned| pinned == path)) {
-            continue;
-        }
+    // Each eligible entry with the age after which it goes, if any.
+    let mut eligible = Vec::<(&Entry, Option<u32>)>::new();
+    for (project, mut list) in groups {
+        let max_age = match project.and_then(|path| projects.get(path)) {
+            Some(ProjectRule::Keep) => continue,
+            Some(ProjectRule::MaxAge { days }) => Some(*days),
+            None => policy.max_age_days,
+        };
         // Newest first; an unknown time sorts last and is never eligible below.
         list.sort_by(|left, right| {
             right
@@ -114,11 +154,12 @@ pub fn select(entries: &[Entry], policy: &Policy, now: i64) -> Selected {
         eligible.extend(
             list.into_iter()
                 .skip(KEEP_NEWEST)
-                .filter(|entry| entry.modified_at.is_some_and(|time| time <= recent)),
+                .filter(|entry| entry.modified_at.is_some_and(|time| time <= recent))
+                .map(|entry| (entry, max_age)),
         );
     }
     // Oldest first, so the size cap removes the oldest conversations before newer ones.
-    eligible.sort_by(|left, right| {
+    eligible.sort_by(|(left, _), (right, _)| {
         left.modified_at
             .cmp(&right.modified_at)
             .then_with(|| left.conversation_id.cmp(&right.conversation_id))
@@ -126,18 +167,17 @@ pub fn select(entries: &[Entry], policy: &Policy, now: i64) -> Selected {
 
     let mut chosen = vec![false; eligible.len()];
     let mut remaining: u64 = entries.iter().map(|entry| entry.bytes).sum();
-    if let Some(days) = policy.max_age_days {
-        let cutoff = now.saturating_sub(i64::from(days) * DAY);
-        for (index, entry) in eligible.iter().enumerate() {
-            if entry.modified_at.is_some_and(|time| time < cutoff) {
-                chosen[index] = true;
-                remaining = remaining.saturating_sub(entry.bytes);
-            }
+    for (index, (entry, max_age)) in eligible.iter().enumerate() {
+        let Some(days) = max_age else { continue };
+        let cutoff = now.saturating_sub(i64::from(*days) * DAY);
+        if entry.modified_at.is_some_and(|time| time < cutoff) {
+            chosen[index] = true;
+            remaining = remaining.saturating_sub(entry.bytes);
         }
     }
     let mut over_cap = false;
     if let Some(cap) = policy.max_mib.map(|mib| mib.saturating_mul(MIB)) {
-        for (index, entry) in eligible.iter().enumerate() {
+        for (index, (entry, _)) in eligible.iter().enumerate() {
             if remaining <= cap {
                 break;
             }
@@ -153,7 +193,7 @@ pub fn select(entries: &[Entry], policy: &Policy, now: i64) -> Selected {
             .into_iter()
             .zip(chosen)
             .filter(|(_, chosen)| *chosen)
-            .map(|(entry, _)| entry.clone())
+            .map(|((entry, _), _)| entry.clone())
             .collect(),
         over_cap,
     }
@@ -191,11 +231,13 @@ fn now() -> i64 {
 }
 
 fn selected(app: &AppHandle, scan_id: u64, provider: Provider) -> Result<(u64, Selected), String> {
-    let policy = app.state::<Store>().policy(provider)?;
+    let store = app.state::<Store>();
+    let policy = store.policy(provider)?;
+    let projects = store.project_rules()?;
     let (revision, entries) = app
         .state::<ScanState>()
         .provider_entries(scan_id, provider)?;
-    Ok((revision, select(&entries, &policy, now())))
+    Ok((revision, select(&entries, &policy, &projects, now())))
 }
 
 #[tauri::command]
@@ -351,11 +393,14 @@ pub async fn run_auto_cleanup(app: AppHandle) -> Result<Option<AutoReport>, Stri
             return Ok(None);
         };
         let policies = store.policies()?;
+        let projects = store.project_rules()?;
+        // A project's own age applies under any provider, so then every source has a rule.
+        let any_project = deletes_by_itself(&projects);
         let ruled: Vec<(Source, Policy)> = sources
             .into_iter()
             .filter_map(|source| {
-                let policy = policies.get(&source.provider)?.clone();
-                policy.is_active().then_some((source, policy))
+                let policy = policies.get(&source.provider).cloned().unwrap_or_default();
+                (policy.is_active() || any_project).then_some((source, policy))
             })
             .collect();
         if ruled.is_empty()
@@ -368,7 +413,7 @@ pub async fn run_auto_cleanup(app: AppHandle) -> Result<Option<AutoReport>, Stri
             return Ok(None);
         }
         LAUNCH_DONE.store(true, Ordering::Relaxed);
-        let report = apply_all(&app, revision, &ruled, now);
+        let report = apply_all(&app, revision, &ruled, &projects, now);
         RUNNING.store(false, Ordering::Release);
         let report = report?;
         store.record_automation(|automation| {
@@ -386,6 +431,7 @@ fn apply_all(
     app: &AppHandle,
     revision: u64,
     ruled: &[(Source, Policy)],
+    projects: &BTreeMap<String, ProjectRule>,
     now: i64,
 ) -> Result<AutoReport, String> {
     let sources: Vec<Source> = ruled.iter().map(|(source, _)| source.clone()).collect();
@@ -411,7 +457,7 @@ fn apply_all(
             .filter(|entry| entry.provider == provider)
             .cloned()
             .collect();
-        let selected = select(&entries, policy, now);
+        let selected = select(&entries, policy, projects, now);
         if selected.entries.is_empty() {
             continue;
         }
@@ -499,6 +545,10 @@ mod tests {
             .collect()
     }
 
+    fn none() -> BTreeMap<String, ProjectRule> {
+        BTreeMap::new()
+    }
+
     fn project(name: &str, ages: &[i64]) -> Vec<Entry> {
         ages.iter()
             .enumerate()
@@ -509,7 +559,11 @@ mod tests {
     #[test]
     fn an_empty_rule_selects_nothing() {
         let entries = project("/a", &[100, 200, 300, 400, 500]);
-        assert!(select(&entries, &Policy::default(), NOW).entries.is_empty());
+        assert!(
+            select(&entries, &Policy::default(), &none(), NOW)
+                .entries
+                .is_empty()
+        );
     }
 
     #[test]
@@ -521,23 +575,29 @@ mod tests {
             ..Policy::default()
         };
         // /a keeps its 3 newest (5, 100, 200 days); /b has only 2, so it keeps both.
-        assert_eq!(ids(&select(&entries, &policy, NOW)), ["/a3", "/a2"]);
+        assert_eq!(
+            ids(&select(&entries, &policy, &none(), NOW)),
+            ["/a3", "/a2"]
+        );
     }
 
     #[test]
-    fn pinned_recent_and_undated_entries_are_never_selected() {
-        let mut entries = project("/pinned", &[100, 200, 300, 400]);
+    fn kept_recent_and_undated_entries_are_never_selected() {
+        let mut entries = project("/kept", &[100, 200, 300, 400]);
         entries.extend(project("/a", &[100, 101, 102, 0, 103]));
         let mut undated = entry("undated", Some("/a"), 0, 10);
         undated.modified_at = None;
         entries.push(undated);
         let policy = Policy {
             max_age_days: Some(1),
-            pinned: vec!["/pinned".into()],
             ..Policy::default()
         };
+        let projects = BTreeMap::from([("/kept".to_owned(), ProjectRule::Keep)]);
         // /a newest three: a3 (today), a0, a1. a3 is also within the grace period.
-        assert_eq!(ids(&select(&entries, &policy, NOW)), ["/a4", "/a2"]);
+        assert_eq!(
+            ids(&select(&entries, &policy, &projects, NOW)),
+            ["/a4", "/a2"]
+        );
     }
 
     #[test]
@@ -547,7 +607,7 @@ mod tests {
             max_mib: Some(40),
             ..Policy::default()
         };
-        let selected = select(&entries, &policy, NOW);
+        let selected = select(&entries, &policy, &none(), NOW);
         // 60 MiB in all: the two oldest bring it to 40 MiB.
         assert_eq!(ids(&selected), ["/a5", "/a4"]);
         assert!(!selected.over_cap);
@@ -556,7 +616,7 @@ mod tests {
             max_mib: Some(10),
             ..Policy::default()
         };
-        let selected = select(&entries, &policy, NOW);
+        let selected = select(&entries, &policy, &none(), NOW);
         // The three newest stay, so 30 MiB remains above the 10 MiB cap.
         assert_eq!(ids(&selected), ["/a5", "/a4", "/a3"]);
         assert!(selected.over_cap);
@@ -568,10 +628,53 @@ mod tests {
         let policy = Policy {
             max_age_days: Some(30),
             max_mib: Some(40),
-            ..Policy::default()
         };
         // Age takes 50 and 40 days (50 MiB left); the cap then takes 20 days.
-        assert_eq!(ids(&select(&entries, &policy, NOW)), ["/a6", "/a5", "/a4"]);
+        assert_eq!(
+            ids(&select(&entries, &policy, &none(), NOW)),
+            ["/a6", "/a5", "/a4"]
+        );
+    }
+
+    #[test]
+    fn a_project_age_replaces_the_provider_age() {
+        let mut entries = project("/short", &[1, 2, 3, 10, 20]);
+        entries.extend(project("/long", &[1, 2, 3, 40, 100]));
+        entries.extend(project("/default", &[1, 2, 3, 40, 100]));
+        let projects = BTreeMap::from([
+            ("/short".to_owned(), ProjectRule::MaxAge { days: 7 }),
+            ("/long".to_owned(), ProjectRule::MaxAge { days: 60 }),
+        ]);
+        let policy = Policy {
+            max_age_days: Some(30),
+            ..Policy::default()
+        };
+        assert_eq!(
+            ids(&select(&entries, &policy, &projects, NOW)),
+            ["/default4", "/long4", "/default3", "/short4", "/short3"]
+        );
+        // Without a provider rule only the project's own age applies.
+        assert_eq!(
+            ids(&select(&entries, &Policy::default(), &projects, NOW)),
+            ["/long4", "/short4", "/short3"]
+        );
+    }
+
+    #[test]
+    fn the_size_cap_skips_kept_projects_and_includes_ones_with_their_own_age() {
+        let mut entries = project("/kept", &[1, 2, 3, 400]);
+        entries.extend(project("/own", &[1, 2, 3, 300]));
+        let projects = BTreeMap::from([
+            ("/kept".to_owned(), ProjectRule::Keep),
+            ("/own".to_owned(), ProjectRule::MaxAge { days: 365 }),
+        ]);
+        let policy = Policy {
+            max_mib: Some(70),
+            ..Policy::default()
+        };
+        let selected = select(&entries, &policy, &projects, NOW);
+        assert_eq!(ids(&selected), ["/own3"]);
+        assert!(!selected.over_cap);
     }
 
     #[test]
@@ -606,11 +709,10 @@ mod tests {
             ..Policy::default()
         };
         assert!(bad_age.validate().is_err());
-        let bad_pin = Policy {
-            pinned: vec![String::new()],
-            ..Policy::default()
-        };
-        assert!(bad_pin.validate().is_err());
+        assert!(ProjectRule::Keep.validate("/a").is_ok());
+        assert!(ProjectRule::Keep.validate("").is_err());
+        assert!(ProjectRule::MaxAge { days: 0 }.validate("/a").is_err());
+        assert!(ProjectRule::MaxAge { days: 30 }.validate("/a").is_ok());
     }
 
     #[test]

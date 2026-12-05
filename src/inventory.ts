@@ -13,10 +13,10 @@ export type Source = {
 export type Policy = {
   maxAgeDays: number | null;
   maxMib: number | null;
-  /** Project paths the rule never touches. */
-  pinned: string[];
 };
-export const emptyPolicy: Policy = { maxAgeDays: null, maxMib: null, pinned: [] };
+export const emptyPolicy: Policy = { maxAgeDays: null, maxMib: null };
+/** A project's exception to its provider's rule, under every provider. */
+export type ProjectRule = { kind: "keep" } | { kind: "maxAge"; days: number };
 export type Schedule = "off" | "launch" | "daily";
 export type AutoSummary = {
   deleted: number;
@@ -36,6 +36,8 @@ export type Settings = {
   sources: Source[];
   appearance: Appearance;
   retention: Partial<Record<Provider, Policy>>;
+  /** Projects with their own cleanup rule, by project path. */
+  projects: Record<string, ProjectRule>;
   automation: Automation;
   scopeRevision: number;
   readWarning: boolean;
@@ -130,6 +132,7 @@ export const defaults: Settings = {
   appearance: { theme: "system", transparency: true },
   scopeRevision: 0,
   retention: {},
+  projects: {},
   automation: { schedule: "off", lowSpaceGib: null, lastRun: null, lastResult: null },
   readWarning: false,
 };
@@ -347,6 +350,8 @@ export type RetentionPlan = {
 export const KEEP_NEWEST = 3;
 export const saveRetention = (provider: Provider, policy: Policy) =>
   invoke<Settings>("save_retention", { provider, policy });
+export const saveProjectRule = (project: string, rule: ProjectRule | null) =>
+  invoke<Settings>("save_project_rule", { project, rule });
 export const planRetention = (scanId: number, provider: Provider) =>
   invoke<RetentionPlan>("plan_retention", { scanId, provider });
 export const runRetention = (scanId: number, provider: Provider) =>

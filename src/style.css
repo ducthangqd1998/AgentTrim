@@ -1364,27 +1364,68 @@
   color: var(--secondary);
   margin-inline: 1px;
 }
-/* Keep a project out of cleanup rules: a small toggle beside its path. */
-.keep-btn {
+/* A project's own cleanup rule: a compact pill beside its path. */
+.project-rule {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
   margin-left: 6px;
-  padding: 1px 8px;
-  border: 0.5px solid var(--control-border);
+}
+.project-rule .dropdown-trigger {
+  min-height: 0;
+  padding: 1px 6px 1px 8px;
   border-radius: 99px;
-  background: transparent;
-  color: var(--secondary);
   font-size: 0.6875rem;
+  color: var(--secondary);
 }
-.keep-btn:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-.keep-btn.active {
+.project-rule.custom .dropdown-trigger {
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--accent-text);
+}
+.project-rule.busy {
+  opacity: 0.6;
+  pointer-events: none;
+}
+.project-rules {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding-left: 0;
+  list-style: none;
+}
+.project-rule-scope {
+  margin-left: 6px;
+  font-size: 0.6875rem;
+  color: var(--secondary);
+}
+.project-rule-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.project-rule-copy {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.project-rule-copy .path {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-rule-providers {
+  flex: none;
+  display: inline-flex;
+  gap: 3px;
+}
+.project-rule-missing {
+  flex: none;
+  font-size: 0.6875rem;
+  color: var(--warning);
 }
 .settings-footnote {
   padding-inline: 4px;

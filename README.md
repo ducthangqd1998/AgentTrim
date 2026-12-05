@@ -41,7 +41,7 @@ The scanner confines every read to the selected root on each OS. Linux uses `ope
 
 1. **Storage visibility.** Validate provider layouts and build the read-only scanner, Projects view, and Settings. The proposed stack is Tauri 2, Rust, Preact, and TypeScript.
 2. **Manual cleanup.** Preview: delete conversations from a project through provider tooling, with a reclaim estimate, a confirmation sheet, and a backup in the Trash. See [Cleanup](docs/mvp-spec.md#cleanup).
-3. **Retention.** Preview: per-provider cleanup rules with an age limit and a size limit, kept projects, and a review before anything is deleted. Rules run when applied, or on an opt-in schedule: when AgentTrim opens or daily while it is open, optionally only when free space is low. See [Cleanup rules](docs/mvp-spec.md#cleanup-rules).
+3. **Retention.** Preview: per-provider cleanup rules with an age limit and a size limit, per-project exceptions (always keep, or a project's own age), and a review before anything is deleted. Rules run when applied, or on an opt-in schedule: when AgentTrim opens or daily while it is open, optionally only when free space is low. See [Cleanup rules](docs/mvp-spec.md#cleanup-rules).
 
 ## Documentation
 

@@ -1,4 +1,4 @@
-use crate::retention::{Automation, Policy, Schedule};
+use crate::retention::{Automation, MAX_PROJECT_RULES, Policy, ProjectRule, Schedule};
 use agenttrim_scanner::{Provider, Source};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,6 +44,9 @@ struct Settings {
     /// Cleanup rules by provider. Missing in settings saved before rules existed.
     #[serde(default)]
     retention: BTreeMap<Provider, Policy>,
+    /// Projects with their own cleanup rule, by project path, under every provider.
+    #[serde(default)]
+    projects: BTreeMap<String, ProjectRule>,
     /// When rules run without being applied by hand. Off unless the user turns it on.
     #[serde(default)]
     automation: Automation,
@@ -131,6 +134,7 @@ impl Store {
                 transparency: true,
             },
             retention: BTreeMap::new(),
+            projects: BTreeMap::new(),
             automation: Automation::default(),
         };
         let (settings, read_warning) = match fs::read(&path) {
@@ -215,6 +219,11 @@ impl Store {
     /// Every saved rule, by provider.
     pub fn policies(&self) -> Result<BTreeMap<Provider, Policy>, String> {
         Ok(self.lock()?.settings.retention.clone())
+    }
+
+    /// Every project's own rule, by project path.
+    pub fn project_rules(&self) -> Result<BTreeMap<String, ProjectRule>, String> {
+        Ok(self.lock()?.settings.projects.clone())
     }
 
     pub fn automation(&self) -> Result<Automation, String> {
@@ -414,6 +423,39 @@ pub fn save_retention(
     }
     store.persist(&next)?;
     // Rules decide what a cleanup removes, not what a scan reads: the scan scope stays.
+    inner.settings = next;
+    Ok(view(&inner))
+}
+
+/// Gives a project its own rule, or with `None` returns it to its provider's rule.
+#[tauri::command]
+pub fn save_project_rule(
+    store: State<'_, Store>,
+    project: String,
+    rule: Option<ProjectRule>,
+) -> Result<View, String> {
+    if let Some(rule) = &rule {
+        rule.validate(&project)?;
+    }
+    let mut inner = store.lock()?;
+    if inner.read_warning {
+        return Err("Review and save a source before changing cleanup rules.".into());
+    }
+    let mut next = inner.settings.clone();
+    match rule {
+        Some(rule) => {
+            next.projects.insert(project, rule);
+            if next.projects.len() > MAX_PROJECT_RULES {
+                return Err(format!(
+                    "Up to {MAX_PROJECT_RULES} projects can have their own rule."
+                ));
+            }
+        }
+        None => {
+            next.projects.remove(&project);
+        }
+    }
+    store.persist(&next)?;
     inner.settings = next;
     Ok(view(&inner))
 }

@@ -425,7 +425,8 @@ export function App() {
       }),
     ])
       .then(([next]) => {
-        if (next.scanOnOpen && !next.readWarning && canScan) void scanNow.current();
+        if (next.scanOnOpen && !next.readWarning && canScan)
+          void scanNow.current(null, true);
       })
       .catch((error) => setNotice({ text: String(error), error: true }))
       .finally(() => (launched.current = true));
@@ -439,7 +440,7 @@ export function App() {
     if (!launched.current || !canScan || demo || scanning || !settings.scanOnOpen || settings.readWarning)
       return;
     if (snapshot && Date.now() / 1000 - snapshot.finishedAt < REFRESH_AFTER) return;
-    void scan();
+    void scan(null, true);
   };
   useEffect(() => {
     if (!desktop) return;
@@ -495,13 +496,20 @@ export function App() {
     }
   }, [settings.appearance]);
 
-  /** Starts a scan. `after` keeps a message, such as a cleanup result, on screen. */
-  async function scan(after: { text: string; error: boolean } | null = null) {
+  /**
+   * Starts a scan. `after` keeps a message, such as a cleanup result, on screen. A
+   * background scan, started by AgentTrim rather than the user, leaves the current message
+   * alone and stays quiet when it cannot start, for example during a cleanup.
+   */
+  async function scan(
+    after: { text: string; error: boolean } | null = null,
+    background = false,
+  ) {
     // Keep the current page during a scan. Sample groups do not exist in a real snapshot.
     if (demo) setGroup(null);
     setDemo(false);
     setFailure([]);
-    setNotice(after);
+    if (!background) setNotice(after);
     setScanning(true);
     setProgress(null);
     activeScan.current = null;
@@ -564,7 +572,7 @@ export function App() {
       if (!finished) activeScan.current = id;
     } catch (error) {
       setScanning(false);
-      setNotice({ text: String(error), error: true });
+      if (!background) setNotice({ text: String(error), error: true });
     }
   }
 

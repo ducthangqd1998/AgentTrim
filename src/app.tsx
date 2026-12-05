@@ -1372,13 +1372,15 @@ function AnalyticsStrip({
               >
                 <span class={`dot ${id}`} aria-hidden="true" />
                 <span class="legend-name">{providerNames[id]}</span>
-                <strong class="legend-val">
-                  {unavailable ? <Unavailable /> : formatSize(total)}
-                </strong>
-                <span class="legend-meta">
-                  {unavailable
-                    ? "Layout not recognized"
-                    : `${conversations.toLocaleString()} ${conversations === 1 ? "conversation" : "conversations"} · ${percent(fraction)}`}
+                <span class="legend-figures">
+                  <strong class="legend-val">
+                    {unavailable ? <Unavailable /> : formatSize(total)}
+                  </strong>
+                  <span class="legend-meta">
+                    {unavailable
+                      ? "Layout not recognized"
+                      : `${conversations.toLocaleString()} ${conversations === 1 ? "conversation" : "conversations"} · ${percent(fraction)}`}
+                  </span>
                 </span>
               </button>
             </li>

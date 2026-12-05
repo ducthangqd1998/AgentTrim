@@ -547,10 +547,10 @@
 }
 .legend-btn {
   display: grid;
-  grid-template-columns: 8px auto auto;
+  grid-template-columns: 8px auto;
   grid-template-areas:
-    "dot name name"
-    ". value meta";
+    "dot name"
+    ". figures";
   align-items: baseline;
   column-gap: 8px;
   row-gap: 1px;
@@ -577,8 +577,14 @@
   color: var(--secondary);
   white-space: nowrap;
 }
+.legend-figures {
+  grid-area: figures;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  white-space: nowrap;
+}
 .legend-val {
-  grid-area: value;
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--ink);
@@ -586,7 +592,6 @@
   white-space: nowrap;
 }
 .legend-meta {
-  grid-area: meta;
   font-size: 0.75rem;
   color: var(--secondary);
   font-variant-numeric: tabular-nums;

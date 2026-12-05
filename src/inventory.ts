@@ -2,7 +2,8 @@ import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 
 export type Provider = "codex" | "antigravity" | "claude";
 export type Theme = "system" | "light" | "dark";
-export type Appearance = { theme: Theme; transparency: boolean };
+export type Accent = "blue" | "sky" | "emerald" | "amber" | "coral" | "graphite";
+export type Appearance = { theme: Theme; transparency: boolean; accent: Accent };
 export type Source = {
   provider: Provider;
   root: string;
@@ -133,7 +134,7 @@ export const defaults: Settings = {
     },
     { provider: "claude", root: "~/.claude", enabled: true, exclusions: [] },
   ],
-  appearance: { theme: "system", transparency: true },
+  appearance: { theme: "system", transparency: true, accent: "blue" },
   scopeRevision: 0,
   retention: {},
   projects: {},

@@ -11,7 +11,6 @@ import {
   CircleAlert,
   Copy,
   FolderOpen,
-  Layers3,
   Monitor,
   Moon,
   Pin,
@@ -26,6 +25,7 @@ import {
 import codexIcon from "./assets/codex.svg";
 import antigravityIcon from "./assets/antigravity.svg";
 import claudeIcon from "./assets/claude.svg";
+import logoIcon from "./assets/logo.png";
 import {
   cancelScan,
   compareGroups,
@@ -62,6 +62,7 @@ import {
   startScan,
 } from "./inventory";
 import type {
+  Accent,
   Appearance,
   AutoReport,
   Automation,
@@ -105,6 +106,27 @@ const themeOptions = [
   { id: "dark", label: "Dark", icon: Moon },
 ] as const;
 
+const accentOptions: readonly SelectOption<Accent>[] = [
+  { value: "blue", label: "Blue", swatch: "#3186ff" },
+  { value: "sky", label: "Sky", swatch: "#0ea5e9" },
+  { value: "emerald", label: "Mint", swatch: "#00b95c" },
+  { value: "amber", label: "Solar", swatch: "#ff8a00" },
+  { value: "coral", label: "Coral", swatch: "#fc413d" },
+  { value: "graphite", label: "Carbon", swatch: "#1c1f26" },
+];
+
+const validAccents = new Set<string>(
+  accentOptions.map((option) => option.value),
+);
+
+function normalizeAccent(value: unknown): Accent {
+  if (value === "teal") return "sky";
+  if (value === "rose") return "coral";
+  return typeof value === "string" && validAccents.has(value)
+    ? (value as Accent)
+    : "blue";
+}
+
 
 const providerIcons: Record<Provider, string> = {
   codex: codexIcon,
@@ -135,6 +157,7 @@ type SelectOption<T extends string> = {
   value: T;
   label: string;
   provider?: Provider;
+  swatch?: string;
 };
 
 function Dropdown<T extends string>({
@@ -143,12 +166,14 @@ function Dropdown<T extends string>({
   options,
   onChange,
   align = "left",
+  disabled = false,
 }: {
   label: string;
   value: T;
   options: readonly SelectOption<T>[];
   onChange: (value: T) => void;
   align?: "left" | "right";
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(() =>
@@ -234,11 +259,19 @@ function Dropdown<T extends string>({
         aria-controls={listId}
         aria-activedescendant={open ? optionId(activeIndex) : undefined}
         aria-label={label}
+        disabled={disabled}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={onTriggerKeyDown}
       >
         {selected.provider && (
           <ProviderIcon provider={selected.provider} size={14} />
+        )}
+        {selected.swatch && (
+          <span
+            class="dropdown-swatch"
+            style={{ backgroundColor: selected.swatch }}
+            aria-hidden="true"
+          />
         )}
         <span class="dropdown-value">{selected.label}</span>
         <span class="dropdown-chevron-cap" aria-hidden="true">
@@ -273,6 +306,13 @@ function Dropdown<T extends string>({
                 </span>
                 {opt.provider && (
                   <ProviderIcon provider={opt.provider} size={15} />
+                )}
+                {opt.swatch && (
+                  <span
+                    class="dropdown-swatch"
+                    style={{ backgroundColor: opt.swatch }}
+                    aria-hidden="true"
+                  />
                 )}
                 <span class="dropdown-option-label">{opt.label}</span>
               </li>
@@ -317,19 +357,24 @@ const appearanceKey = "agenttrim.appearance";
 export function savedAppearance(): Appearance | null {
   try {
     const saved = JSON.parse(localStorage.getItem(appearanceKey) ?? "null");
-    return saved &&
-      ["system", "light", "dark"].includes(saved.theme) &&
-      typeof saved.transparency === "boolean"
-      ? { theme: saved.theme, transparency: saved.transparency }
-      : null;
+    if (
+      !saved ||
+      !["system", "light", "dark"].includes(saved.theme) ||
+      typeof saved.transparency !== "boolean"
+    ) {
+      return null;
+    }
+    const accent = normalizeAccent(saved.accent);
+    return { theme: saved.theme, transparency: saved.transparency, accent };
   } catch {
     return null;
   }
 }
 
-export function applyAppearance({ theme, transparency }: Appearance) {
+export function applyAppearance({ theme, transparency, accent }: Appearance) {
   document.documentElement.dataset.theme = theme;
   document.documentElement.dataset.transparency = transparency ? "on" : "off";
+  document.documentElement.dataset.accent = normalizeAccent(accent);
 }
 
 export function App() {
@@ -648,7 +693,14 @@ export function App() {
 
       <aside class="sidebar" {...dragRegion}>
         <div class="sidebar-brand" {...dragRegion}>
-          <Layers3 size={16} strokeWidth={2} aria-hidden="true" />
+          <img
+            src={logoIcon}
+            alt=""
+            width={20}
+            height={20}
+            class="brand-logo"
+            aria-hidden="true"
+          />
           <span>AgentTrim</span>
         </div>
 
@@ -955,6 +1007,28 @@ export function App() {
                         </button>
                       ))}
                     </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-copy">
+                      <strong>Accent color</strong>
+                      <p>
+                        Highlight color for buttons, selections, and active
+                        controls.
+                      </p>
+                    </div>
+                    <Dropdown
+                      label="Accent color"
+                      value={settings.appearance.accent ?? "blue"}
+                      options={accentOptions}
+                      align="right"
+                      disabled={savingAppearance}
+                      onChange={(accent) =>
+                        void changeAppearance({
+                          ...settings.appearance,
+                          accent,
+                        })
+                      }
+                    />
                   </div>
                   <label class="setting-row">
                     <span class="setting-copy">

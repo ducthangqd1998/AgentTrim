@@ -19,7 +19,7 @@
   font-synthesis: none;
   color-scheme: light;
 
-  /* Light surfaces: cool slate neutrals from DESIGN.md, tinted toward the violet accent */
+  /* Light surfaces: cool neutral slate */
   --surface: #ffffff;
   --canvas-muted: #f2f4f9;
   --chrome: #eceff6;
@@ -29,7 +29,7 @@
   --subtle: #f4f6fa;
   --zebra: #fafbfd;
   --hover: rgb(36 44 74 / 5%);
-  --nav-active: rgb(98 69 203 / 11%);
+  --nav-active: rgb(49 134 255 / 11%);
   --track: rgb(36 44 74 / 8%);
   --line: rgb(36 44 74 / 11%);
   --line-strong: rgb(36 44 74 / 17%);
@@ -44,15 +44,14 @@
     0 2px 6px rgb(0 0 0 / 8%),
     0 0 0 0.5px rgb(0 0 0 / 12%);
 
-  /* Light Text & Accent */
+  /* Light Text & Default Accent (Antigravity Blue) */
   --ink: #171c2b;
   --secondary: #505d74;
-  /* AgentTrim violet (DESIGN.md primary), distinct from the OS accent and from data series. */
-  --accent: #6245cb;
-  --accent-text: #5639bd;
-  --accent-top: #7056d6;
+  --accent: #2576ff;
+  --accent-text: #1b64e0;
+  --accent-top: #4b94ff;
   --on-accent: #ffffff;
-  --accent-soft: rgb(98 69 203 / 12%);
+  --accent-soft: rgb(49 134 255 / 12%);
   --badge-neutral: #68768c;
 
   /* Data Series Palette */
@@ -97,39 +96,39 @@
   color-scheme: dark;
   -webkit-font-smoothing: antialiased;
 
-  /* Dark System Surfaces */
-  --surface: #1b202a;
-  --canvas-muted: #151922;
-  --chrome: #202632;
-  --chrome-glass: rgb(32 38 50 / 90%);
-  --toolbar: #232a37;
-  --toolbar-glass: rgb(35 42 55 / 92%);
-  --subtle: #222836;
-  --zebra: #1e2430;
-  --hover: rgb(200 210 255 / 7%);
-  --nav-active: rgb(168 148 255 / 18%);
-  --track: rgb(200 210 255 / 11%);
-  --line: rgb(200 210 255 / 10%);
-  --line-strong: rgb(200 210 255 / 17%);
-  --control-bg: #2a3140;
-  --control-border: rgb(200 210 255 / 15%);
+  /* Dark System Surfaces — Antigravity-inspired neutral carbon/obsidian ramp */
+  --surface: #141518;
+  --canvas-muted: #0e0f12;
+  --chrome: #18191c;
+  --chrome-glass: rgb(24 25 28 / 90%);
+  --toolbar: #1a1b1f;
+  --toolbar-glass: rgb(26 27 31 / 92%);
+  --subtle: #1c1d22;
+  --zebra: #18191d;
+  --hover: rgb(255 255 255 / 6%);
+  --nav-active: rgb(79 155 255 / 18%);
+  --track: rgb(255 255 255 / 10%);
+  --line: rgb(255 255 255 / 9%);
+  --line-strong: rgb(255 255 255 / 15%);
+  --control-bg: #23252a;
+  --control-border: rgb(255 255 255 / 14%);
   --control-shadow:
-    0 1px 2px rgb(0 0 0 / 45%),
-    0 0 0 0.5px rgb(0 0 0 / 50%);
-  --control-inset: inset 0 0.5px 0 rgb(255 255 255 / 16%);
+    0 1px 2px rgb(0 0 0 / 50%),
+    0 0 0 0.5px rgb(0 0 0 / 55%);
+  --control-inset: inset 0 0.5px 0 rgb(255 255 255 / 12%);
   --menu-shadow:
-    0 14px 36px rgb(0 0 0 / 60%),
-    0 2px 8px rgb(0 0 0 / 40%),
-    0 0 0 0.5px rgb(255 255 255 / 14%);
+    0 14px 36px rgb(0 0 0 / 68%),
+    0 2px 8px rgb(0 0 0 / 48%),
+    0 0 0 0.5px rgb(255 255 255 / 12%);
 
-  --ink: #edf0f7;
-  --secondary: #b0b9cc;
-  --accent: #a894ff;
-  --accent-text: #bcadff;
-  --accent-top: #b6a5ff;
-  --on-accent: #15102b;
-  --accent-soft: rgb(168 148 255 / 20%);
-  --badge-neutral: #56627a;
+  --ink: #f0f1f4;
+  --secondary: #9ca0aa;
+  --accent: #4f9bff;
+  --accent-text: #7eb8ff;
+  --accent-top: #6faeff;
+  --on-accent: #081529;
+  --accent-soft: rgb(79 155 255 / 20%);
+  --badge-neutral: #555861;
 
   --codex: #4da3ff;
   --antigravity: #30d5c8;
@@ -153,38 +152,38 @@
     color-scheme: dark;
     -webkit-font-smoothing: antialiased;
 
-    --surface: #1b202a;
-    --canvas-muted: #151922;
-    --chrome: #202632;
-    --chrome-glass: rgb(32 38 50 / 90%);
-    --toolbar: #232a37;
-    --toolbar-glass: rgb(35 42 55 / 92%);
-    --subtle: #222836;
-    --zebra: #1e2430;
-    --hover: rgb(200 210 255 / 7%);
-    --nav-active: rgb(168 148 255 / 18%);
-    --track: rgb(200 210 255 / 11%);
-    --line: rgb(200 210 255 / 10%);
-    --line-strong: rgb(200 210 255 / 17%);
-    --control-bg: #2a3140;
-    --control-border: rgb(200 210 255 / 15%);
+    --surface: #141518;
+    --canvas-muted: #0e0f12;
+    --chrome: #18191c;
+    --chrome-glass: rgb(24 25 28 / 90%);
+    --toolbar: #1a1b1f;
+    --toolbar-glass: rgb(26 27 31 / 92%);
+    --subtle: #1c1d22;
+    --zebra: #18191d;
+    --hover: rgb(255 255 255 / 6%);
+    --nav-active: rgb(79 155 255 / 18%);
+    --track: rgb(255 255 255 / 10%);
+    --line: rgb(255 255 255 / 9%);
+    --line-strong: rgb(255 255 255 / 15%);
+    --control-bg: #23252a;
+    --control-border: rgb(255 255 255 / 14%);
     --control-shadow:
-      0 1px 2px rgb(0 0 0 / 45%),
-      0 0 0 0.5px rgb(0 0 0 / 50%);
-    --control-inset: inset 0 0.5px 0 rgb(255 255 255 / 16%);
+      0 1px 2px rgb(0 0 0 / 50%),
+      0 0 0 0.5px rgb(0 0 0 / 55%);
+    --control-inset: inset 0 0.5px 0 rgb(255 255 255 / 12%);
     --menu-shadow:
-      0 14px 36px rgb(0 0 0 / 60%),
-      0 2px 8px rgb(0 0 0 / 40%),
-      0 0 0 0.5px rgb(255 255 255 / 14%);
+      0 14px 36px rgb(0 0 0 / 68%),
+      0 2px 8px rgb(0 0 0 / 48%),
+      0 0 0 0.5px rgb(255 255 255 / 12%);
 
-    --ink: #edf0f7;
-    --secondary: #b0b9cc;
-    --accent: #a894ff;
-    --accent-text: #bcadff;
-    --accent-top: #b6a5ff;
-    --on-accent: #15102b;
-    --accent-soft: rgb(168 148 255 / 20%);
-    --badge-neutral: #56627a;
+    --ink: #f0f1f4;
+    --secondary: #9ca0aa;
+    --accent: #4f9bff;
+    --accent-text: #7eb8ff;
+    --accent-top: #6faeff;
+    --on-accent: #081529;
+    --accent-soft: rgb(79 155 255 / 20%);
+    --badge-neutral: #555861;
 
     --codex: #4da3ff;
     --antigravity: #30d5c8;
@@ -201,6 +200,134 @@
     --warning-line: #8f6022;
 
     --danger: #ff8a80;
+  }
+}
+
+/* Antigravity-inspired Vibrant Accent Palettes (Light Mode) */
+:root[data-accent="sky"] {
+  --accent: #028ce0;
+  --accent-text: #0374bc;
+  --accent-top: #26a9fa;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(14 165 233 / 12%);
+  --nav-active: rgb(14 165 233 / 11%);
+}
+:root[data-accent="emerald"] {
+  --accent: #00a653;
+  --accent-text: #008743;
+  --accent-top: #10c469;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(0 185 92 / 12%);
+  --nav-active: rgb(0 185 92 / 11%);
+}
+:root[data-accent="amber"] {
+  --accent: #e86c00;
+  --accent-text: #c45800;
+  --accent-top: #ff881a;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(255 138 0 / 13%);
+  --nav-active: rgb(255 138 0 / 11%);
+}
+:root[data-accent="coral"] {
+  --accent: #ef3b38;
+  --accent-text: #d12a27;
+  --accent-top: #ff5d59;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(252 65 61 / 12%);
+  --nav-active: rgb(252 65 61 / 11%);
+}
+:root[data-accent="graphite"] {
+  --accent: #181b22;
+  --accent-text: #181b22;
+  --accent-top: #2c313d;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(24 27 34 / 9%);
+  --nav-active: rgb(24 27 34 / 8%);
+}
+
+/* Antigravity-inspired Vibrant Accent Palettes (Explicit Dark Mode) */
+:root[data-theme="dark"][data-accent="sky"] {
+  --accent: #38bdf8;
+  --accent-text: #7dd3fc;
+  --accent-top: #60ceff;
+  --on-accent: #062030;
+  --accent-soft: rgb(56 189 248 / 20%);
+  --nav-active: rgb(56 189 248 / 18%);
+}
+:root[data-theme="dark"][data-accent="emerald"] {
+  --accent: #2ee082;
+  --accent-text: #6ef0ab;
+  --accent-top: #52eb9a;
+  --on-accent: #052414;
+  --accent-soft: rgb(46 224 130 / 20%);
+  --nav-active: rgb(46 224 130 / 18%);
+}
+:root[data-theme="dark"][data-accent="amber"] {
+  --accent: #ffb02e;
+  --accent-text: #ffca6e;
+  --accent-top: #ffc259;
+  --on-accent: #291700;
+  --accent-soft: rgb(255 176 46 / 20%);
+  --nav-active: rgb(255 176 46 / 18%);
+}
+:root[data-theme="dark"][data-accent="coral"] {
+  --accent: #ff6b67;
+  --accent-text: #ff9491;
+  --accent-top: #ff8682;
+  --on-accent: #2e0908;
+  --accent-soft: rgb(255 107 103 / 20%);
+  --nav-active: rgb(255 107 103 / 18%);
+}
+:root[data-theme="dark"][data-accent="graphite"] {
+  --accent: #e8edf5;
+  --accent-text: #f1f5fb;
+  --accent-top: #ffffff;
+  --on-accent: #12141a;
+  --accent-soft: rgb(232 237 245 / 15%);
+  --nav-active: rgb(232 237 245 / 13%);
+}
+
+/* Antigravity-inspired Vibrant Accent Palettes (System Dark Mode) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])[data-accent="sky"] {
+    --accent: #38bdf8;
+    --accent-text: #7dd3fc;
+    --accent-top: #60ceff;
+    --on-accent: #062030;
+    --accent-soft: rgb(56 189 248 / 20%);
+    --nav-active: rgb(56 189 248 / 18%);
+  }
+  :root:not([data-theme="light"])[data-accent="emerald"] {
+    --accent: #2ee082;
+    --accent-text: #6ef0ab;
+    --accent-top: #52eb9a;
+    --on-accent: #052414;
+    --accent-soft: rgb(46 224 130 / 20%);
+    --nav-active: rgb(46 224 130 / 18%);
+  }
+  :root:not([data-theme="light"])[data-accent="amber"] {
+    --accent: #ffb02e;
+    --accent-text: #ffca6e;
+    --accent-top: #ffc259;
+    --on-accent: #291700;
+    --accent-soft: rgb(255 176 46 / 20%);
+    --nav-active: rgb(255 176 46 / 18%);
+  }
+  :root:not([data-theme="light"])[data-accent="coral"] {
+    --accent: #ff6b67;
+    --accent-text: #ff9491;
+    --accent-top: #ff8682;
+    --on-accent: #2e0908;
+    --accent-soft: rgb(255 107 103 / 20%);
+    --nav-active: rgb(255 107 103 / 18%);
+  }
+  :root:not([data-theme="light"])[data-accent="graphite"] {
+    --accent: #e8edf5;
+    --accent-text: #f1f5fb;
+    --accent-top: #ffffff;
+    --on-accent: #12141a;
+    --accent-soft: rgb(232 237 245 / 15%);
+    --nav-active: rgb(232 237 245 / 13%);
   }
 }
 
@@ -423,6 +550,22 @@ code {
 }
 .dropdown-option.selected {
   font-weight: 600;
+}
+.dropdown-trigger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.dropdown-swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  flex: none;
+  box-shadow:
+    inset 0 0 0 1px rgb(0 0 0 / 16%),
+    inset 0 1px 0 rgb(255 255 255 / 28%);
+}
+.dropdown-option.active .dropdown-swatch {
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 85%);
 }
 .dropdown-check {
   width: 13px;

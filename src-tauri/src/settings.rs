@@ -19,11 +19,27 @@ pub enum Theme {
     Dark,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Accent {
+    #[default]
+    Blue,
+    #[serde(alias = "teal")]
+    Sky,
+    Emerald,
+    Amber,
+    #[serde(alias = "rose")]
+    Coral,
+    Graphite,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Appearance {
     theme: Theme,
     transparency: bool,
+    #[serde(default)]
+    accent: Accent,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -139,6 +155,7 @@ impl Store {
             appearance: Appearance {
                 theme: Theme::System,
                 transparency: true,
+                accent: Accent::Blue,
             },
             retention: BTreeMap::new(),
             projects: BTreeMap::new(),
@@ -521,6 +538,29 @@ mod tests {
         assert_eq!(sources[2].root, home.join(".claude"));
         // Missing folder: present but not enabled, so it does not mark scans partial.
         assert!(!sources[2].enabled);
+        // Settings saved before accent existed default to Blue without triggering a warning.
+        assert_eq!(inner.settings.appearance.accent, Accent::Blue);
+    }
+
+    #[test]
+    fn saved_accent_persists_across_reloads() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().to_owned();
+        let path = home.join("settings.json");
+        let saved = serde_json::json!({
+            "version": 1,
+            "sources": [
+                { "provider": "codex", "root": home.join(".codex"), "enabled": false, "exclusions": [] },
+                { "provider": "antigravity", "root": home.join(".gemini/antigravity"), "enabled": false, "exclusions": [] },
+                { "provider": "claude", "root": home.join(".claude"), "enabled": false, "exclusions": [] },
+            ],
+            "appearance": { "theme": "dark", "transparency": true, "accent": "sky" },
+        });
+        fs::write(&path, saved.to_string()).unwrap();
+        let store = Store::new(path, home);
+        let inner = store.lock().unwrap();
+        assert!(!inner.read_warning);
+        assert_eq!(inner.settings.appearance.accent, Accent::Sky);
     }
 
     #[test]

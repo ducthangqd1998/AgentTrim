@@ -3,22 +3,22 @@ version: alpha
 name: AgentTrim
 description: A macOS-inspired desktop workspace for inspecting local coding-agent storage.
 colors:
-  primary: "#6245CB"
-  primary-dark: "#A894FF"
+  primary: "#2576FF"
+  primary-dark: "#4F9BFF"
   on-primary: "#FFFFFF"
-  on-primary-dark: "#15102B"
+  on-primary-dark: "#081529"
   canvas: "#EFF2F8"
-  canvas-dark: "#11141C"
+  canvas-dark: "#0E0F12"
   surface: "#FFFFFF"
-  surface-dark: "#1B202A"
+  surface-dark: "#141518"
   chrome: "#F3F5FB"
-  chrome-dark: "#202632"
+  chrome-dark: "#18191C"
   on-surface: "#171C2B"
-  on-surface-dark: "#EDF0F7"
+  on-surface-dark: "#F0F1F4"
   secondary-text: "#505D74"
-  secondary-text-dark: "#B0B9CC"
+  secondary-text-dark: "#9CA0AA"
   control-border: "#68768C"
-  control-border-dark: "#8997B0"
+  control-border-dark: "#6F737C"
 typography:
   headline-lg: { fontFamily: "system-ui, sans-serif", fontSize: 1.75rem, fontWeight: 650, lineHeight: 1.2 }
   title-md: { fontFamily: "system-ui, sans-serif", fontSize: 1.125rem, fontWeight: 600, lineHeight: 1.35 }
@@ -73,13 +73,13 @@ components:
 
 ## Overview
 
-AgentTrim borrows the macOS desktop pattern of an inset sidebar, a compact toolbar, and readable content on a stable surface. Restrained frosted glass and a soft reflection along the chrome edge give the shell depth. Cool grays and a violet accent establish AgentTrim's own identity. This document is the proposed token source while the application is in design. [Apple Human Interface Guidelines on materials](https://developer.apple.com/design/human-interface-guidelines/materials)
+AgentTrim borrows the macOS desktop pattern of an inset sidebar, a compact toolbar, and readable content on a stable surface. Restrained frosted glass and a soft reflection along the chrome edge give the shell depth. Cool grays and a user-selectable accent color (defaulting to Blue) establish AgentTrim's identity. This document is the proposed token source while the application is in design. [Apple Human Interface Guidelines on materials](https://developer.apple.com/design/human-interface-guidelines/materials)
 
 ## Colors
 
-Base tokens are light mode. The corresponding `-dark` tokens define dark mode. Light uses cool porcelain surfaces. Dark uses slate surfaces with a lighter violet action color. Use `primary` for the main action, selection indicator, and focus ring. Use `control-border` for input boundaries. Use `secondary-text` for paths, metadata, and timestamps. Each status has a text label.
+Base tokens are light mode. The corresponding `-dark` tokens define dark mode. Light uses cool porcelain surfaces. Dark uses neutral carbon/obsidian surfaces (`#0E0F12`–`#23252A`, inspired by Antigravity Dark) with a lighter action color tuned for contrast. Use `primary` for the main action, selection indicator, and focus ring. Use `control-border` for input boundaries. Use `secondary-text` for paths, metadata, and timestamps. Each status has a text label.
 
-In Settings, **Appearance** offers **System**, **Light**, and **Dark**. System is the default and follows live OS theme changes. Light and Dark override the system preference and persist across restarts. Resolve the stored preference when the shell opens so the initial frame uses the selected theme.
+In Settings, **Appearance** offers **System**, **Light**, and **Dark**, plus a dropdown **Accent color** palette inspired by Antigravity (**Blue**, **Sky**, **Mint**, **Solar**, **Coral**, **Carbon**) that persists across restarts. System and Blue are the defaults. Resolve the stored preference when the shell opens so the initial frame uses the selected theme and accent.
 
 ## Typography
 

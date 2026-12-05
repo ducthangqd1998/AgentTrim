@@ -1,8 +1,12 @@
 name: CI
 
+# Tests run on main and on pull requests into it. Installers are built only for release tags,
+# by release.yml.
 on:
   push:
+    branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read

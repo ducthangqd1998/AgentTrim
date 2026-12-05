@@ -4,7 +4,7 @@
 
 ## Scope
 
-Users select a source, start a scan, and browse logical file sizes by provider, project, and conversation. They can sort by size or last modification and exclude paths. The scanner targets macOS, Windows, and Linux. The planned stack is Tauri 2, Rust, Preact, and TypeScript. The first version keeps snapshots in memory and saves app settings locally. Future phases cover a persistent index, reclaim estimates, cleanup, and retention policies.
+Users select a source, start a scan, and browse logical file sizes by provider, project, and conversation. They can sort by size or last modification and exclude paths. The scanner targets macOS, Windows, and Linux. The planned stack is Tauri 2, Rust, Preact, and TypeScript. The app keeps the current snapshot in memory, saves the last one to its cache folder for the next launch, and saves app settings locally. Future phases cover a persistent index, reclaim estimates, cleanup, and retention policies.
 
 | Source | Inventory | Project grouping |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ Tauri commands -> scan manager -> provider adapters -> rooted filesystem reader
 
 1. Suggest a root from the process environment or home directory. For Codex, prefer a valid absolute `CODEX_HOME` over the default. Accept manual overrides through the native picker. Allow one enabled root per provider. Reject identical or overlapping roots, whole volumes, and the home directory itself.
 2. On user request, record the settings revision and start one scan with a unique `scanId`. Run the filesystem work off the UI thread. Start with a single depth-first worker. Proposed bounds are 64 directory levels and 100,000 filesystem entries per source. Report a coverage limit when either bound is reached. Show observed counts without a percentage when the total is unknown.
-3. Finish as `complete`, `partial`, `cancelled`, or `failed`. Publish a new snapshot for `complete` and for `partial` when usable results remain. Keep the previous snapshot and its timestamp after cancellation or failure. Flag it as stale when scan-affecting settings change. On restart, load settings and wait for a scan request.
+3. Finish as `complete`, `partial`, `cancelled`, or `failed`. Publish a new snapshot for `complete` and for `partial` when usable results remain. Keep the previous snapshot and its timestamp after cancellation or failure. Flag it as stale when scan-affecting settings change. On restart, load settings and show the saved snapshot, then scan again in the background unless **Scan automatically** is off; it is on by default and also rescans when the window regains focus 15 minutes or more after the last scan. A saved snapshot is used only when it was written by the same AgentTrim version for the same enabled sources, roots, and exclusions. It holds conversation IDs, project paths, storage paths, sizes, and dates, never conversation content. It is display-only: cleanup and rule previews refuse it until a scan replaces it. AgentTrim does not watch provider folders, since running agents append to transcripts continuously.
 4. Ignore progress from stale scan IDs. Check the settings revision again before publication. Query the finished snapshot with stable tie-breakers for sorting and pagination. Treat a source as empty only if its layout is recognized and contains no matching items.
 
 A settings change that affects only appearance preserves the active scan and snapshot. Keep scan-scope revisions separate from theme and transparency preferences.

@@ -6,6 +6,7 @@
 
 1. On first launch, show suggested sources and their status. Offer **Scan now** if a source is ready, or **Choose source** to open Settings and the native picker.
 2. Keep the current page visible during a scan. Show the provider, items observed, and **Cancel scan**. Label any previous snapshot with its timestamp.
+   On later launches, show the last saved results at once, captioned "Last scanned …", and scan again in the background. Delete and rule previews stay unavailable until that scan finishes. A **Scan automatically** switch below the storage locations turns this and the 15-minute refresh on focus off.
 3. Publish the logical size scanned, the Projects list, and an **Unassigned** row for providers with unknown project ownership. Users can open a project or unassigned group and return with their filters intact.
 4. Report incomplete coverage with the reason and a link to the affected source in Settings. After cancellation, return focus to the scan action and preserve the previous snapshot if available.
 

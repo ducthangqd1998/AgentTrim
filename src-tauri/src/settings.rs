@@ -50,6 +50,13 @@ struct Settings {
     /// When rules run without being applied by hand. Off unless the user turns it on.
     #[serde(default)]
     automation: Automation,
+    /// Scan when AgentTrim opens, and when its window returns after a while.
+    #[serde(default = "yes")]
+    scan_on_open: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize)]
@@ -136,6 +143,7 @@ impl Store {
             retention: BTreeMap::new(),
             projects: BTreeMap::new(),
             automation: Automation::default(),
+            scan_on_open: true,
         };
         let (settings, read_warning) = match fs::read(&path) {
             Ok(data) => match serde_json::from_slice::<Settings>(&data) {
@@ -365,6 +373,7 @@ pub fn save_settings(
     store: State<'_, Store>,
     source: Option<Change>,
     appearance: Option<Appearance>,
+    scan_on_open: Option<bool>,
 ) -> Result<View, String> {
     let mut inner = store.lock()?;
     if inner.read_warning && source.is_none() {
@@ -390,6 +399,9 @@ pub fn save_settings(
     }
     if let Some(appearance) = appearance {
         next.appearance = appearance;
+    }
+    if let Some(scan_on_open) = scan_on_open {
+        next.scan_on_open = scan_on_open;
     }
     validate_sources(&next.sources, &store.home)?;
     store.persist(&next)?;

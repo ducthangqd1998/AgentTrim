@@ -39,6 +39,8 @@ export type Settings = {
   /** Projects with their own cleanup rule, by project path. */
   projects: Record<string, ProjectRule>;
   automation: Automation;
+  /** Scan when AgentTrim opens, and when its window returns after a while. */
+  scanOnOpen: boolean;
   scopeRevision: number;
   readWarning: boolean;
 };
@@ -73,6 +75,8 @@ export type Snapshot = {
   bytes: string;
   count: number;
   partial: boolean;
+  /** Saved by an earlier session: shown until a scan replaces it, never cleaned from. */
+  restored: boolean;
   groups: Group[];
   sources: Coverage[];
 };
@@ -133,6 +137,7 @@ export const defaults: Settings = {
   scopeRevision: 0,
   retention: {},
   projects: {},
+  scanOnOpen: true,
   automation: { schedule: "off", lowSpaceGib: null, lastRun: null, lastResult: null },
   readWarning: false,
 };
@@ -150,7 +155,8 @@ export const pickSource = (provider: Provider) =>
 export const saveSettings = (
   source: SourceChange | null,
   appearance: Appearance | null,
-) => invoke<Settings>("save_settings", { source, appearance });
+  scanOnOpen: boolean | null = null,
+) => invoke<Settings>("save_settings", { source, appearance, scanOnOpen });
 export const cancelScan = (scanId: number) =>
   invoke<boolean>("cancel_scan", { scanId });
 export const listEntries = (
@@ -299,6 +305,7 @@ export const sample: Snapshot = {
   bytes: "1610612736",
   count: 33,
   partial: false,
+  restored: false,
   sources: [],
   groups: sampleRows.map(([provider, project, mib, count], index) => ({
     provider,

@@ -19,8 +19,16 @@ fn main() -> tauri::Result<()> {
         .setup(|app| {
             let path = app.path().app_config_dir()?.join("settings.json");
             let home = app.path().home_dir()?;
-            app.manage(settings::Store::new(path, home));
-            app.manage(scan::ScanState::default());
+            let store = settings::Store::new(path, home);
+            let scans = scan::ScanState::default();
+            let sources = store.sources().ok();
+            scans.restore(
+                app.path().app_cache_dir()?.join("snapshot.json"),
+                sources.as_ref().map_or(0, |(revision, _)| *revision),
+                sources.as_ref().map(|(_, sources)| sources.as_slice()),
+            );
+            app.manage(store);
+            app.manage(scans);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

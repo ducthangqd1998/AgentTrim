@@ -296,6 +296,13 @@ const sortOptions: readonly SelectOption<Sort>[] = [
   { value: "modified", label: "Recently modified" },
 ];
 
+/** Seconds after which returning to the window refreshes results. */
+const REFRESH_AFTER = 15 * 60;
+
+/** When a snapshot was taken, and whether it is from an earlier session. */
+const scannedLabel = (report: Snapshot) =>
+  `${report.restored ? "Last scanned" : "Scanned"} ${formatDate(report.finishedAt)}`;
+
 function groupKey(g: Group) {
   return `${g.provider}:${g.project ?? ""}`;
 }
@@ -406,19 +413,51 @@ export function App() {
 
   useEffect(() => {
     if (!desktop) return;
-    void getSettings()
-      .then(setSettings)
-      .catch((error) => setNotice({ text: String(error), error: true }));
-    void getSnapshot()
-      .then(setSnapshot)
-      .catch((error) => setNotice({ text: String(error), error: true }));
+    // Show the last session's results at once, then refresh them in the background.
+    void Promise.all([
+      getSettings().then((next) => {
+        setSettings(next);
+        return next;
+      }),
+      getSnapshot().then((next) => {
+        setSnapshot(next);
+        return next;
+      }),
+    ])
+      .then(([next]) => {
+        if (next.scanOnOpen && !next.readWarning && canScan) void scanNow.current();
+      })
+      .catch((error) => setNotice({ text: String(error), error: true }))
+      .finally(() => (launched.current = true));
+  }, []);
+
+  // Coming back to the window after a while refreshes results, as opening it does.
+  const launched = useRef(false);
+  const refreshOnFocus = useRef(() => {});
+  refreshOnFocus.current = () => {
+    // The window gains focus as it opens; the launch scan covers that.
+    if (!launched.current || !canScan || demo || scanning || !settings.scanOnOpen || settings.readWarning)
+      return;
+    if (snapshot && Date.now() / 1000 - snapshot.finishedAt < REFRESH_AFTER) return;
+    void scan();
+  };
+  useEffect(() => {
+    if (!desktop) return;
+    const onFocus = () => refreshOnFocus.current();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
   // Scheduled cleanup: ask on launch and every 15 minutes. The backend decides whether a run
   // is due, so this only reports what happened.
   const autoTick = useRef<() => Promise<void>>(async () => {});
+  // A tick during a scan, such as the launch scan, runs when the scan ends.
+  const autoPending = useRef(false);
   autoTick.current = async () => {
-    if (scanning) return;
+    if (scanning) {
+      autoPending.current = true;
+      return;
+    }
     try {
       const result = await runAutoCleanup();
       if (!result) return;
@@ -483,6 +522,11 @@ export function App() {
         activeScan.current = null;
         setScanning(false);
         setProgress(null);
+        if (autoPending.current) {
+          autoPending.current = false;
+          // After this render, so the tick no longer sees a running scan.
+          setTimeout(() => void autoTick.current(), 0);
+        }
         if (message.outcome === "complete" || message.outcome === "partial") {
           void getSnapshot()
             .then((next) => {
@@ -523,6 +567,9 @@ export function App() {
       setNotice({ text: String(error), error: true });
     }
   }
+
+  const scanNow = useRef(scan);
+  scanNow.current = scan;
 
   async function cancel() {
     if (activeScan.current === null) return;
@@ -960,6 +1007,33 @@ export function App() {
                     ? "AgentTrim reads included folders without changing them. Exclusions are paths inside the folder, one per line."
                     : "Open the desktop app to change folders or start a scan."}
                 </p>
+                {desktop && (
+                  <div class="settings-card scan-on-open">
+                    <label class="setting-row">
+                      <span class="setting-copy">
+                        <strong>Scan automatically</strong>
+                        <span class="muted-caption">
+                          When AgentTrim opens, and when you return to it after
+                          15 minutes. The last results show while it scans.
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        class="switch"
+                        checked={settings.scanOnOpen ?? true}
+                        disabled={settings.readWarning}
+                        onChange={(event) => {
+                          const on = event.currentTarget.checked;
+                          void saveSettings(null, null, on)
+                            .then(setSettings)
+                            .catch((error) =>
+                              setNotice({ text: String(error), error: true }),
+                            );
+                        }}
+                      />
+                    </label>
+                  </div>
+                )}
               </section>
 
               {desktop && (
@@ -974,7 +1048,11 @@ export function App() {
                         enabled={source.enabled}
                         projectAges={projectAges}
                         rulesKey={JSON.stringify(projectRules)}
-                        scanId={snapshot && !demo ? snapshot.scanId : null}
+                        scanId={
+                          snapshot && !demo && !snapshot.restored
+                            ? snapshot.scanId
+                            : null
+                        }
                         onChange={(policy) => savePolicy(source.provider, policy)}
                         onReview={() => setRuleDialog(source.provider)}
                       />
@@ -1027,7 +1105,13 @@ export function App() {
               report={report}
               demo={demo}
               heading={detailHeading}
-              busy={scanning}
+              busy={
+                scanning
+                  ? "Wait for the scan to finish"
+                  : report.restored
+                    ? "Scan again before deleting: these results are from an earlier session"
+                    : null
+              }
               onCleaned={(result) => void scan(cleanupNotice(result))}
               rule={
                 group.project === null
@@ -1182,7 +1266,7 @@ export function App() {
             {demo
               ? "Synthetic inventory"
               : report
-                ? `Scanned ${formatDate(report.finishedAt)}`
+                ? scannedLabel(report)
                 : "Local · Read-only scans"}
           </span>
         </footer>
@@ -1235,9 +1319,7 @@ function AnalyticsStrip({
           {report.groups.length.toLocaleString()}{" "}
           {report.groups.length === 1 ? "project" : "projects"}
           {" · "}
-          {demo
-            ? "Synthetic inventory"
-            : `Scanned ${formatDate(report.finishedAt)}`}
+          {demo ? "Synthetic inventory" : scannedLabel(report)}
         </div>
       </div>
 
@@ -1445,8 +1527,8 @@ function ProjectDetail({
   report: Snapshot;
   demo: boolean;
   heading: { current: HTMLHeadingElement | null };
-  /** A scan is running; cleanup waits for it. */
-  busy: boolean;
+  /** Why cleanup waits, such as a running scan; null when it can start. */
+  busy: string | null;
   onCleaned: (report: CleanupReport) => void;
   /** The project's own cleanup rule; null when its provider's rule applies. */
   rule: ProjectRule | null;
@@ -1579,8 +1661,8 @@ function ProjectDetail({
             <button
               type="button"
               class="tb-btn"
-              disabled={busy}
-              title={busy ? "Wait for the scan to finish" : undefined}
+              disabled={busy !== null}
+              title={busy ?? undefined}
               onClick={() =>
                 setCleanup({
                   scanId: report.scanId,

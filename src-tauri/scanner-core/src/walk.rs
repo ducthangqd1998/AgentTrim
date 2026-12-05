@@ -87,7 +87,11 @@ pub(crate) fn scan(
         inventory.sources.push(Coverage {
             provider: source.provider,
             recognized,
-            issues: reader.issues,
+            issues: reader
+                .issues
+                .into_iter()
+                .map(|(code, count)| (code.to_owned(), count))
+                .collect(),
         });
     }
     if cancelled.load(Ordering::Relaxed) {

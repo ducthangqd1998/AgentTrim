@@ -1,9 +1,11 @@
 use crate::settings::Store;
-use agenttrim_scanner::{Cancelled, Coverage, Entry, Inventory, Provider, decimal_bytes};
+use agenttrim_scanner::{Cancelled, Coverage, Entry, Inventory, Provider, Source, decimal_bytes};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
+    fs,
     panic::{self, AssertUnwindSafe},
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -22,6 +24,8 @@ struct Inner {
     snapshot: Option<Snapshot>,
     /// A cleanup is changing provider storage; scans wait until it ends.
     cleaning: bool,
+    /// Where the last snapshot is saved for the next launch.
+    cache: Option<PathBuf>,
 }
 
 struct Job {
@@ -40,7 +44,25 @@ pub struct Selection {
     pub conversation_ids: Option<Vec<String>>,
 }
 
+const RESTORED: &str = "These results are from an earlier session. Scan again before deleting.";
+
 impl ScanState {
+    /// Shows the snapshot saved at `cache` by an earlier session, if it was taken with these
+    /// sources by this version of AgentTrim. It is for display only: cleanup needs a new scan.
+    /// Later scans are saved there too.
+    pub fn restore(&self, cache: PathBuf, revision: u64, sources: Option<&[Source]>) {
+        let restored = sources.and_then(|sources| read_cache(&cache, sources));
+        let Ok(mut inner) = self.0.lock() else { return };
+        inner.cache = Some(cache);
+        if let Some((finished_at, inventory)) = restored {
+            inner.next_id += 1;
+            let mut snapshot = Snapshot::new(inner.next_id, revision, inventory);
+            snapshot.summary.finished_at = finished_at;
+            snapshot.summary.restored = true;
+            inner.snapshot = Some(snapshot);
+        }
+    }
+
     /// The selected entries and the settings revision they were scanned with.
     pub fn select(&self, selection: &Selection) -> Result<(u64, Vec<Entry>), String> {
         let inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
@@ -49,6 +71,9 @@ impl ScanState {
             .as_ref()
             .filter(|snapshot| snapshot.summary.scan_id == selection.scan_id)
             .ok_or("This snapshot has been replaced. Scan again, then select again.")?;
+        if snapshot.summary.restored {
+            return Err(RESTORED.into());
+        }
         let entries: Vec<Entry> = snapshot
             .entries
             .iter()
@@ -80,6 +105,9 @@ impl ScanState {
             .as_ref()
             .filter(|snapshot| snapshot.summary.scan_id == scan_id)
             .ok_or("This snapshot has been replaced. Scan again.")?;
+        if snapshot.summary.restored {
+            return Err(RESTORED.into());
+        }
         let entries = snapshot
             .entries
             .iter()
@@ -134,6 +162,8 @@ pub struct Summary {
     bytes: u64,
     count: usize,
     partial: bool,
+    /// Loaded from an earlier session: shown until a scan replaces it, never cleaned from.
+    restored: bool,
     groups: Vec<Group>,
     sources: Vec<Coverage>,
 }
@@ -177,7 +207,10 @@ impl Snapshot {
         let partial = inventory.sources.iter().any(|source| {
             !source.recognized
                 || source.issues.keys().any(|code| {
-                    !matches!(*code, "unavailableProjectMetadata" | "skippedSensitiveName")
+                    !matches!(
+                        code.as_str(),
+                        "unavailableProjectMetadata" | "skippedSensitiveName"
+                    )
                 })
         });
         let summary = Summary {
@@ -189,6 +222,7 @@ impl Snapshot {
             bytes: total,
             count: inventory.entries.len(),
             partial,
+            restored: false,
             groups: group_map.into_values().collect(),
             sources: inventory.sources,
         };
@@ -261,7 +295,8 @@ pub fn start_scan(app: AppHandle, on_progress: Channel<Progress>) -> Result<u64,
                 });
             })
         }));
-        let (outcome, sources) = finish(&app, id, revision, &cancel, work);
+        let scope = Scope::of(&sources);
+        let (outcome, sources) = finish(&app, id, revision, &scope, &cancel, work);
         let _ = on_progress.send(Progress::Finished {
             scan_id: id,
             outcome,
@@ -275,6 +310,7 @@ fn finish(
     app: &AppHandle,
     id: u64,
     revision: u64,
+    scope: &[Scope],
     cancel: &AtomicBool,
     work: std::thread::Result<Result<Inventory, Cancelled>>,
 ) -> (Outcome, Vec<Coverage>) {
@@ -299,13 +335,30 @@ fn finish(
     };
     let state = app.state::<ScanState>();
     if let Some(next) = snapshot {
+        // Serialize before publishing, which moves the snapshot under the lock.
+        let saved = serde_json::to_vec(&Cached {
+            version: CACHE_VERSION,
+            app: env!("CARGO_PKG_VERSION").into(),
+            scope: scope.to_vec(),
+            finished_at: next.summary.finished_at,
+            entries: next.entries.clone(),
+            sources: next.summary.sources.clone(),
+        });
+        let mut cache = None;
         let published = app.state::<Store>().if_current(revision, || {
             state
                 .0
                 .lock()
-                .map(|mut inner| inner.snapshot = Some(next))
+                .map(|mut inner| {
+                    cache.clone_from(&inner.cache);
+                    inner.snapshot = Some(next);
+                })
                 .is_ok()
         });
+        if let (Ok(Some(true)), Some(path), Ok(data)) = (&published, cache, saved) {
+            // A missing cache only means the next launch starts empty.
+            let _ = write_cache(&path, &data);
+        }
         outcome = match published {
             Ok(Some(true)) => outcome,
             Ok(None) => Outcome::SettingsChanged,
@@ -318,6 +371,74 @@ fn finish(
         inner.running = None;
     }
     (outcome, coverage)
+}
+
+/// Bumped when the saved snapshot format changes.
+const CACHE_VERSION: u32 = 1;
+const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// One scanned source, to tell whether a saved snapshot covers what is scanned now.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Scope {
+    provider: Provider,
+    root: PathBuf,
+    exclusions: Vec<PathBuf>,
+}
+
+impl Scope {
+    fn of(sources: &[Source]) -> Vec<Self> {
+        sources
+            .iter()
+            .map(|source| Self {
+                provider: source.provider,
+                root: source.root.clone(),
+                exclusions: source.exclusions.clone(),
+            })
+            .collect()
+    }
+}
+
+/// The last snapshot on disk: what each conversation is called and how big it is, with no
+/// conversation content.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cached {
+    version: u32,
+    app: String,
+    scope: Vec<Scope>,
+    finished_at: u64,
+    entries: Vec<Entry>,
+    sources: Vec<Coverage>,
+}
+
+fn read_cache(path: &Path, sources: &[Source]) -> Option<(u64, Inventory)> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_CACHE_BYTES {
+        return None;
+    }
+    let cached: Cached = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    (cached.version == CACHE_VERSION
+        && cached.app == env!("CARGO_PKG_VERSION")
+        && cached.scope == Scope::of(sources))
+    .then_some({
+        (
+            cached.finished_at,
+            Inventory {
+                entries: cached.entries,
+                sources: cached.sources,
+            },
+        )
+    })
+}
+
+fn write_cache(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
+    fs::create_dir_all(parent)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    std::io::Write::write_all(&mut file, data)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -402,4 +523,90 @@ pub async fn list_entries(app: AppHandle, query: Query) -> Result<Page, String> 
     })
     .await
     .map_err(|_| "Could not read the snapshot page.".to_owned())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agenttrim_scanner::Mapping;
+
+    fn source(root: &str) -> Source {
+        Source {
+            provider: Provider::Claude,
+            root: PathBuf::from(root),
+            exclusions: vec![],
+        }
+    }
+
+    #[test]
+    fn a_saved_snapshot_is_restored_only_for_the_same_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache/snapshot.json");
+        let sources = [source("/data/claude")];
+        let cached = Cached {
+            version: CACHE_VERSION,
+            app: env!("CARGO_PKG_VERSION").into(),
+            scope: Scope::of(&sources),
+            finished_at: 1_800_000_000,
+            entries: vec![Entry {
+                provider: Provider::Claude,
+                conversation_id: "a".into(),
+                project: Some("/work/a".into()),
+                bytes: u64::MAX,
+                modified_at: Some(1),
+                paths: vec!["projects/a.jsonl".into()],
+                archived: None,
+                mapping: Mapping::Recorded,
+            }],
+            sources: vec![Coverage {
+                provider: Provider::Claude,
+                recognized: true,
+                issues: BTreeMap::from([("skippedSensitiveName".to_owned(), 2)]),
+            }],
+        };
+        write_cache(&path, &serde_json::to_vec(&cached).unwrap()).unwrap();
+
+        let state = ScanState::default();
+        state.restore(path.clone(), 7, Some(&sources));
+        let summary = get_summary(&state).unwrap();
+        assert!(summary.restored);
+        assert_eq!(summary.finished_at, 1_800_000_000);
+        assert_eq!(summary.scope_revision, 7);
+        assert_eq!(summary.bytes, u64::MAX);
+        assert!(!summary.partial);
+        let selection = Selection {
+            scan_id: summary.scan_id,
+            provider: Provider::Claude,
+            project: Some("/work/a".into()),
+            conversation_ids: None,
+        };
+        assert_eq!(state.select(&selection).unwrap_err(), RESTORED);
+        assert!(
+            state
+                .provider_entries(summary.scan_id, Provider::Claude)
+                .is_err()
+        );
+
+        let other = ScanState::default();
+        other.restore(path.clone(), 0, Some(&[source("/elsewhere")]));
+        assert!(get_summary(&other).is_none());
+        // Unreadable settings: nothing is restored, but later scans are still saved.
+        let unread = ScanState::default();
+        unread.restore(path.clone(), 0, None);
+        assert!(get_summary(&unread).is_none());
+        assert!(unread.0.lock().unwrap().cache.is_some());
+
+        fs::write(&path, b"{").unwrap();
+        let broken = ScanState::default();
+        broken.restore(path, 0, Some(&sources));
+        assert!(get_summary(&broken).is_none());
+    }
+
+    fn get_summary(state: &ScanState) -> Option<Summary> {
+        let inner = state.0.lock().unwrap();
+        inner
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.summary.clone())
+    }
 }

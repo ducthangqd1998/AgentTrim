@@ -28,5 +28,16 @@
       "devCsp": "default-src 'self'; connect-src ipc: http://ipc.localhost ws://127.0.0.1:1420; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
     }
   },
-  "bundle": { "active": false, "icon": ["icons/icon.icns", "icons/icon.png", "icons/icon.ico"] }
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.icns", "icons/icon.png", "icons/icon.ico"],
+    "category": "Utility",
+    "shortDescription": "See and trim the storage AI coding agents use",
+    "longDescription": "AgentTrim shows how much space Codex, Antigravity, and Claude Code conversations take, by provider and project, and deletes them through each provider's own tooling with a backup in the Trash.",
+    "publisher": "AgentTrim contributors",
+    "copyright": "Copyright 2026 AgentTrim contributors",
+    "license": "Apache-2.0",
+    "homepage": "https://github.com/ducthangqd1998/agenttrim"
+  }
 }

@@ -262,10 +262,11 @@ impl Reader<'_> {
         if brain.is_none() && store.is_none() {
             return Ok((false, Vec::new()));
         }
-        let projects = load_antigravity_projects(root).unwrap_or_else(|| {
+        let summaries = load_antigravity_summaries(root).unwrap_or_else(|| {
             self.issue("unavailableProjectMetadata");
-            HashMap::new()
+            Summaries::default()
         });
+        let projects = &summaries.rows;
         let mut entries = BTreeMap::<String, Entry>::new();
         // The conversation store: one `<id>.db` or `<id>.pb` per conversation, with SQLite
         // sidecars. Measured from directory metadata only; never opened.
@@ -281,7 +282,7 @@ impl Reader<'_> {
                 }
                 match meta.kind {
                     Kind::File => {
-                        let entry = antigravity_entry(&mut entries, &projects, id);
+                        let entry = antigravity_entry(&mut entries, projects, id);
                         measure(entry, &meta);
                         entry.paths.push(path.to_string_lossy().into_owned());
                     }
@@ -317,7 +318,7 @@ impl Reader<'_> {
                         continue;
                     }
                 };
-                let entry = antigravity_entry(&mut entries, &projects, id);
+                let entry = antigravity_entry(&mut entries, projects, id);
                 entry.paths.push(path.to_string_lossy().into_owned());
                 self.walk(&dir, &path, 2, &mut |_, path, _, _, meta| {
                     if !provider_database(path) {
@@ -328,6 +329,7 @@ impl Reader<'_> {
         }
         for entry in entries.values_mut() {
             entry.paths.sort();
+            summaries.date(entry);
         }
         Ok((true, entries.into_values().collect()))
     }
@@ -504,11 +506,13 @@ impl Reader<'_> {
 
 fn antigravity_entry<'a>(
     entries: &'a mut BTreeMap<String, Entry>,
-    projects: &HashMap<String, String>,
+    summaries: &HashMap<String, Summary>,
     id: &str,
 ) -> &'a mut Entry {
     entries.entry(id.to_owned()).or_insert_with(|| {
-        let project = projects.get(id).cloned();
+        let project = summaries
+            .get(id)
+            .and_then(|summary| summary.project.clone());
         Entry {
             provider: Provider::Antigravity,
             conversation_id: id.to_owned(),
@@ -645,18 +649,56 @@ fn project_path(path: PathBuf) -> Option<String> {
     )
 }
 
-/// Best-effort project labels from Antigravity's summary database.
+/// What Antigravity's summary database records for one conversation.
+#[derive(Debug, Default)]
+struct Summary {
+    project: Option<String>,
+    /// The time of the conversation's last step, in seconds since the Unix epoch.
+    modified_at: Option<i64>,
+}
+
+#[derive(Debug, Default)]
+struct Summaries {
+    rows: HashMap<String, Summary>,
+    /// When the database file was last written. Its rows cover conversation files changed
+    /// no later than this; a later change may be recorded only in the unread WAL.
+    written: Option<i64>,
+}
+
+impl Summaries {
+    /// Dates an entry by its conversation's last step rather than by file times. Copying or
+    /// migrating Antigravity's data rewrites file times, while each conversation keeps the
+    /// timestamps of its steps, from which Antigravity derives the summary's time. A file
+    /// changed after the database was written is newer than the row, so its time is kept.
+    fn date(&self, entry: &mut Entry) {
+        let Some(time) = self
+            .rows
+            .get(&entry.conversation_id)
+            .and_then(|summary| summary.modified_at)
+        else {
+            return;
+        };
+        let covered = entry
+            .modified_at
+            .is_none_or(|files| self.written.is_some_and(|written| files <= written));
+        if covered {
+            entry.modified_at = Some(time);
+        }
+    }
+}
+
+/// Best-effort project labels and conversation times from Antigravity's summary database.
 ///
 /// The file is read through the confined handle and loaded into an in-memory SQLite database,
 /// so SQLite never opens a provider path, takes a lock, or touches `-wal` and `-shm` sidecars.
 /// A WAL-mode header is switched to rollback mode in the copy: rows not yet checkpointed are
 /// not visible, and those conversations stay unassigned. Any change during the read discards
 /// the result. `None` means the database exists but could not be used.
-fn load_antigravity_projects(root: &sys::Handle) -> Option<HashMap<String, String>> {
+fn load_antigravity_summaries(root: &sys::Handle) -> Option<Summaries> {
     let name = OsStr::new("conversation_summaries.db");
     let meta = match sys::stat(root, name) {
         Ok(meta) => meta,
-        Err("missingPath") => return Some(HashMap::new()),
+        Err("missingPath") => return Some(Summaries::default()),
         Err(_) => return None,
     };
     if meta.kind != Kind::File || meta.len > MAX_SUMMARY_DB {
@@ -678,27 +720,45 @@ fn load_antigravity_projects(root: &sys::Handle) -> Option<HashMap<String, Strin
     let mut conn = Connection::open_in_memory().ok()?;
     conn.deserialize(DatabaseName::Main, owned_data(&bytes)?, true)
         .ok()?;
+    // `last_modified_time` is stored as text such as `2026-10-10 05:55:01.128477+00:00`;
+    // an unset time is year 1, which converts to a negative number. Databases without the
+    // column still provide projects.
     let mut stmt = conn
-        .prepare("SELECT conversation_id, workspace_uris FROM conversation_summaries")
+        .prepare(
+            "SELECT conversation_id, workspace_uris, \
+             CAST(strftime('%s', last_modified_time) AS INTEGER) FROM conversation_summaries",
+        )
+        .or_else(|_| {
+            conn.prepare("SELECT conversation_id, workspace_uris, NULL FROM conversation_summaries")
+        })
         .ok()?;
     let rows = stmt
         .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+            ))
         })
         .ok()?;
-    let mut map = HashMap::new();
+    let mut summaries = Summaries {
+        rows: HashMap::new(),
+        written: meta.mtime,
+    };
     for row in rows {
-        let (id, raw_uris) = row.ok()?;
-        if map.len() >= MAX_ENTRIES {
+        let (id, raw_uris, modified_at) = row.ok()?;
+        if summaries.rows.len() >= MAX_ENTRIES {
             break;
         }
-        if is_uuid(&id)
-            && let Some(project) = parse_workspace_uris(&raw_uris)
-        {
-            map.insert(id, project);
+        if is_uuid(&id) {
+            let summary = Summary {
+                project: parse_workspace_uris(&raw_uris),
+                modified_at: modified_at.filter(|time| *time > 0),
+            };
+            summaries.rows.insert(id, summary);
         }
     }
-    Some(map)
+    Some(summaries)
 }
 
 /// Copies bytes into memory that SQLite owns, as `sqlite3_deserialize` requires.

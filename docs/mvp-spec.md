@@ -50,7 +50,7 @@ A snapshot reflects observations made during a scan interval. A file that a prov
 | Object | Fields and rules |
 | --- | --- |
 | Source | `sourceId`, `provider`, display path, `enabled`, `origin`, and discovery status. Rust issues source IDs. |
-| Entry | `entryId`, `sourceId`, `kind`, `groupId` or `Unassigned`, `logicalBytes`, `modifiedAt`, `archiveState`, mapping status, and a shared-size flag when available. A conversation directory uses the latest mtime among its counted files. If none is available, mtime is unset. Infer archive state from the Codex layout and use `unknown` for Antigravity. |
+| Entry | `entryId`, `sourceId`, `kind`, `groupId` or `Unassigned`, `logicalBytes`, `modifiedAt`, `archiveState`, mapping status, and a shared-size flag when available. A conversation directory uses the latest mtime among its counted files. An Antigravity conversation instead uses `last_modified_time` from `conversation_summaries.db`, the time of its last step, because copying or migrating Antigravity's data rewrites file mtimes; its files' mtime is kept when a file changed after the database was last written, since that row may be stale. If none is available, mtime is unset. Infer archive state from the Codex layout and use `unknown` for Antigravity. |
 | Snapshot | `scanId`, settings revision, start/end timestamps, coverage by source, total bytes, entry counts, and coverage issues. |
 | Progress | Scan ID, phase, provider, observed count and bytes, and status code. Throttle updates in Rust. |
 | Issue | Typed reasons such as missing root, permission denied, unsupported layout, changed file, invalid metadata, skipped link, cancellation, or resource limit. Aggregate counts and include only a bounded number of sanitized relative examples. |

@@ -585,3 +585,71 @@ fn a_claude_root_without_projects_is_not_recognized() {
     assert!(!result.sources[0].recognized);
     assert!(result.entries.is_empty());
 }
+
+fn set_mtime(path: &Path, seconds: u64) {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+}
+
+#[test]
+fn dates_antigravity_conversations_by_their_summary() {
+    // A migration copied every conversation file at COPIED; the summaries were written at
+    // WRITTEN and keep each conversation's last step time.
+    const LAST_STEP: u64 = 1_791_611_701; // 2026-10-10 05:55:01 UTC
+    const COPIED: u64 = 1_793_270_460;
+    const WRITTEN: u64 = COPIED + 100;
+    let root = tempdir();
+    let store = root.path().join("conversations");
+    for id in [ID, ID_OTHER, ID_INVALID] {
+        let file = store.join(format!("{id}.db"));
+        write(&file, b"", 10);
+        set_mtime(&file, COPIED);
+    }
+    // Written after the database: the summary row may predate this change.
+    set_mtime(&store.join(format!("{ID_OTHER}.db")), WRITTEN + 60);
+
+    let db = root.path().join("conversation_summaries.db");
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, \
+         workspace_uris TEXT NOT NULL, last_modified_time DATETIME NOT NULL)",
+        [],
+    )
+    .unwrap();
+    for (id, time) in [
+        (ID, "2026-10-10 05:55:01.128477+00:00"),
+        (ID_OTHER, "2026-10-10 05:55:01.128477+00:00"),
+        (ID_INVALID, "0001-01-01 00:00:00+00:00"),
+    ] {
+        conn.execute(
+            "INSERT INTO conversation_summaries VALUES (?1, '[\"file:///work\"]', ?2)",
+            [id, time],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    set_mtime(&db, WRITTEN);
+
+    let result = scan(
+        &[source(Provider::Antigravity, root.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    let modified = |id: &str| {
+        result
+            .entries
+            .iter()
+            .find(|entry| entry.conversation_id == id)
+            .unwrap()
+            .modified_at
+    };
+    assert_eq!(modified(ID), Some(LAST_STEP as i64));
+    assert_eq!(modified(ID_OTHER), Some((WRITTEN + 60) as i64));
+    assert_eq!(modified(ID_INVALID), Some(COPIED as i64));
+}

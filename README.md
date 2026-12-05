@@ -3,11 +3,11 @@
 AgentTrim is a planned local-first desktop app for finding out how much space AI coding agents use, with a breakdown by provider, project, and conversation.
 
 > [!NOTE]
-> **Status: Linux development preview.** The read-only scanner and desktop UI are available from source. Provider layouts are covered by synthetic fixtures. Compatibility on real installations is still being validated.
+> **Status: development preview for macOS, Windows, and Linux.** The read-only scanner and desktop UI are available from source. Provider layouts are covered by synthetic fixtures. Compatibility on real installations is still being validated.
 
 ## Development preview
 
-Install Rust, Node.js, pnpm, and the [Tauri Linux prerequisites](https://v2.tauri.app/start/prerequisites/#linux). The scanner requires Linux with `openat2` support.
+Install Rust, Node.js, pnpm, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. The scanner runs on macOS, Windows, and Linux 5.6 or later.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -26,20 +26,22 @@ cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
 - Scan selected local storage on demand and report logical file sizes.
 - Browse conversations and artifacts where the storage layout can be verified. Group conversations by project when reliable metadata is available and show the rest as **Unassigned**.
 - Sort by size or last modification, configure exclusions, and see when scan coverage is incomplete.
-- Keep provider data on the device and use read-only access within the selected scope.
+- Keep provider data on the device. Scans are read-only within the selected scope.
+- Delete selected conversations, or every conversation in a project. Codex and Antigravity delete through their own commands after a backup copy goes to the Trash. Claude Code sessions move to the Trash; sessions open in Claude Code are skipped.
 
 | Provider | Preview scan scope | Project mapping |
 | --- | --- | --- |
 | OpenAI Codex CLI | Plain and compressed rollouts in `sessions/` and `archived_sessions/` under `CODEX_HOME` or the default `~/.codex/`. | Group by the working directory recorded in a plain rollout header. |
-| Google Antigravity App | Experimental inventory of recognized conversation directories under `~/.gemini/antigravity/brain/`. | Show conversation IDs under **Unassigned** while historical project mapping is being researched. |
+| Google Antigravity App | Experimental inventory of the conversation store `conversations/<id>.db` or `.pb` (measured from metadata, never opened) and the artifact folders `brain/<id>/` under `~/.gemini/antigravity/`. | Experimental: label a conversation with the first local folder in `workspace_uris` from `conversation_summaries.db`, copied into memory through the validated file handle. Rows still in the WAL, and conversations without a usable record, stay under **Unassigned**. |
+| Claude Code | Session transcripts `projects/<folder>/<id>.jsonl`, their subagent and tool-result folders `projects/<folder>/<id>/`, and file backups `file-history/<id>/` under `CLAUDE_CONFIG_DIR` or the default `~/.claude/`. Memory folders, settings, and the history file are not counted. | Group by the working directory in the first transcript record that has one. A transcript that cannot be read takes the label of another in the same folder. File backups without a transcript stay under **Unassigned**. |
 
-Linux is the first validation target. macOS and Windows are planned targets with separate compatibility checks. [Provider research](docs/research.md) · [Fixture coverage](docs/layout-fixtures.md)
+The scanner confines every read to the selected root on each OS. Linux uses `openat2` to refuse links and mount crossings. macOS opens each component relative to its parent with `O_NOFOLLOW` and compares devices. Windows opens each component relative to its parent handle with `NtCreateFile`, never follows reparse points such as symbolic links and junctions, and compares volumes. CI runs the scanner tests on all three. Real provider installations are still being validated on each OS. [Provider research](docs/research.md) · [Fixture coverage](docs/layout-fixtures.md)
 
 ## Roadmap
 
 1. **Storage visibility.** Validate provider layouts and build the read-only scanner, Projects view, and Settings. The proposed stack is Tauri 2, Rust, Preact, and TypeScript.
-2. **Manual cleanup.** Validate provider-supported operations. Design previews for affected data and estimated reclaimable space, then verify any recovery path before offering it.
-3. **Retention.** Explore per-project policies, exclusions for pinned or active sessions, and opt-in scheduled jobs.
+2. **Manual cleanup.** Preview: delete conversations from a project through provider tooling, with a reclaim estimate, a confirmation sheet, and a backup in the Trash. See [Cleanup](docs/mvp-spec.md#cleanup).
+3. **Retention.** Preview: per-provider cleanup rules with an age limit and a size limit, kept projects, and a review before anything is deleted. Rules run when applied, or on an opt-in schedule: when AgentTrim opens or daily while it is open, optionally only when free space is low. See [Cleanup rules](docs/mvp-spec.md#cleanup-rules).
 
 ## Documentation
 
@@ -57,4 +59,4 @@ Provider-layout research, synthetic fixtures, and design reviews are the current
 
 This repository is licensed under the [Apache License 2.0](LICENSE).
 
-AgentTrim is an independent project. Google and OpenAI do not sponsor or endorse it. Antigravity and Codex are trademarks of their respective owners.
+AgentTrim is an independent project. Anthropic, Google, and OpenAI do not sponsor or endorse it. Antigravity, Claude, and Codex are trademarks of their respective owners.

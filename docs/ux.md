@@ -6,6 +6,7 @@
 
 1. On first launch, show suggested sources and their status. Offer **Scan now** if a source is ready, or **Choose source** to open Settings and the native picker.
 2. Keep the current page visible during a scan. Show the provider, items observed, and **Cancel scan**. Label any previous snapshot with its timestamp.
+   On later launches, show the last saved results at once, captioned "Last scanned …", and scan again in the background. Delete and rule previews stay unavailable until that scan finishes. A **Scan automatically** switch below the storage locations turns this and the 15-minute refresh on focus off.
 3. Publish the logical size scanned, the Projects list, and an **Unassigned** row for providers with unknown project ownership. Users can open a project or unassigned group and return with their filters intact.
 4. Report incomplete coverage with the reason and a link to the affected source in Settings. After cancellation, return focus to the scan action and preserve the previous snapshot if available.
 
@@ -15,14 +16,14 @@
 ┌─ Native window chrome ──────────────────────────────────────────────────────┐
 │ AgentTrim       │ Projects                                    [Scan again]   │
 │                 ├────────────────────────────────────────────────────────────┤
-│ ▸ Projects      │ 1.25 GiB logical size scanned           Scanned at 14:20  │
-│   Settings      │ Codex 896 MiB       Antigravity App 384 MiB                │
+│ ▸ Projects      │ 1.5 GiB logical size scanned            Scanned at 14:20  │
+│   Settings      │ Codex 896 MiB  Antigravity App 384 MiB  Claude Code 256 MiB│
 │                 │                                                            │
 │                 │ [Find a project…] [All providers ▾] [Largest first ▾]     │
 │                 │ Project            Provider            Items        Size   │
 │                 │ atlas              Codex                  12     640 MiB   │
 │                 │ Unassigned         Antigravity App         9     384 MiB   │
-│                 │ station            Codex                   5     256 MiB   │
+│                 │ atlas              Claude Code             7     256 MiB   │
 └─────────────────┴────────────────────────────────────────────────────────────┘
 ```
 
@@ -32,11 +33,13 @@
 
 ## Settings
 
-Use matching controls for both sources. Show the provider, validation state, path origin, and current path. Provide **Change folder**, an enable toggle, and a field for relative exclusions with a nearby example and inline error messages. A successful save confirms the change and prompts a rescan when scope changes.
+List the sources in one grouped list, as in macOS System Settings: one row per provider with its icon, name, shortened folder, an **Options** disclosure, and an enable switch. The switch and **Change…** apply at once. **Options** reveals the full folder path and the relative exclusions, which apply with **Save** and show **Cancel** while edited. A row shows a status line only for an exception: excluded from scans, not scanned yet, or an incomplete or unreadable last scan. One note under the list explains read-only access and the exclusion format. When a change moves the scan scope, the row prompts a rescan.
+
+**Cleanup rules** follow in the same grouped style: one row per provider with **Delete after** (Never, 7 days to 1 year) and **Size limit** (No limit, 1 to 100 GiB) menus that apply at once. Below them a live preview reads "Would delete 212 conversations (238 MiB) from 1 project." with **Review…**, which opens the destructive sheet listing the affected projects and the safeguards. A last **Run rules** row chooses when rules run on their own (Only when I apply them, When AgentTrim opens, Daily while open) and, once on, an optional free-space condition. It shows the last automatic run and what it deleted or skipped. An automatic run reports its result in the window's status strip, then rescans. A project's conversation bar has a **Cleanup** menu beside the sort menu: **Follow rules**, **Always keep**, or **Delete after** 7 days to 1 year. Once a project has its own rule, the line under its path names the other providers it also reaches. The detail header shows each fact once: the provider icon and project name, the path, the size, and its share of scanned storage; the conversation count sits in the conversation bar and the toolbar holds only the way back to Overview. A **Project exceptions** row in Settings counts them and expands to a list where each can be changed or returned to the rules; projects missing from the last scan are marked.
 
 The **Appearance** section offers **System**, **Light**, and **Dark**, with **System** selected on first launch. A **Transparency** toggle lets users use opaque chrome in any theme. Appearance changes apply immediately, persist across restarts, and leave scan status and results visible.
 
-MVP navigation contains **Projects** and **Settings**. The Cleanup screen is planned for Phase 2.
+MVP navigation contains **Projects** and **Settings**. Keyboard shortcuts use Command on macOS and Control on Linux and Windows: **R** scans, **F** finds a project, **,** opens Settings, and **[** returns to the overview. Controls expose them through `aria-keyshortcuts` and tooltips. In a project, select conversations with their checkboxes and choose **Delete**, or choose **Delete All** with nothing selected. A confirmation sheet states the provider, the count, the space freed after emptying the Trash, how the provider deletes them, and how to undo. It explains any blocker, such as a running Codex app server, and notes that Claude Code sessions open in Claude Code are skipped, and keeps **Delete** disabled until it is resolved.
 
 ## States
 

@@ -3,22 +3,22 @@ version: alpha
 name: AgentTrim
 description: A macOS-inspired desktop workspace for inspecting local coding-agent storage.
 colors:
-  primary: "#6245CB"
-  primary-dark: "#A894FF"
+  primary: "#2576FF"
+  primary-dark: "#4F9BFF"
   on-primary: "#FFFFFF"
-  on-primary-dark: "#15102B"
+  on-primary-dark: "#081529"
   canvas: "#EFF2F8"
-  canvas-dark: "#11141C"
+  canvas-dark: "#0E0F12"
   surface: "#FFFFFF"
-  surface-dark: "#1B202A"
+  surface-dark: "#141518"
   chrome: "#F3F5FB"
-  chrome-dark: "#202632"
+  chrome-dark: "#18191C"
   on-surface: "#171C2B"
-  on-surface-dark: "#EDF0F7"
+  on-surface-dark: "#F0F1F4"
   secondary-text: "#505D74"
-  secondary-text-dark: "#B0B9CC"
+  secondary-text-dark: "#9CA0AA"
   control-border: "#68768C"
-  control-border-dark: "#8997B0"
+  control-border-dark: "#6F737C"
 typography:
   headline-lg: { fontFamily: "system-ui, sans-serif", fontSize: 1.75rem, fontWeight: 650, lineHeight: 1.2 }
   title-md: { fontFamily: "system-ui, sans-serif", fontSize: 1.125rem, fontWeight: 600, lineHeight: 1.35 }
@@ -73,13 +73,13 @@ components:
 
 ## Overview
 
-AgentTrim borrows the macOS desktop pattern of an inset sidebar, a compact toolbar, and readable content on a stable surface. Restrained frosted glass and a soft reflection along the chrome edge give the shell depth. Cool grays and a violet accent establish AgentTrim's own identity. This document is the proposed token source while the application is in design. [Apple Human Interface Guidelines on materials](https://developer.apple.com/design/human-interface-guidelines/materials)
+AgentTrim borrows the macOS desktop pattern of an inset sidebar, a compact toolbar, and readable content on a stable surface. Restrained frosted glass and a soft reflection along the chrome edge give the shell depth. Cool grays and a user-selectable accent color (defaulting to Blue) establish AgentTrim's identity. This document is the proposed token source while the application is in design. [Apple Human Interface Guidelines on materials](https://developer.apple.com/design/human-interface-guidelines/materials)
 
 ## Colors
 
-Base tokens are light mode. The corresponding `-dark` tokens define dark mode. Light uses cool porcelain surfaces. Dark uses slate surfaces with a lighter violet action color. Use `primary` for the main action, selection indicator, and focus ring. Use `control-border` for input boundaries. Use `secondary-text` for paths, metadata, and timestamps. Each status has a text label.
+Base tokens are light mode. The corresponding `-dark` tokens define dark mode. Light uses cool porcelain surfaces. Dark uses neutral carbon/obsidian surfaces (`#0E0F12`–`#23252A`, inspired by Antigravity Dark) with a lighter action color tuned for contrast. Use `primary` for the main action, selection indicator, and focus ring. Use `control-border` for input boundaries. Use `secondary-text` for paths, metadata, and timestamps. Each status has a text label.
 
-In Settings, **Appearance** offers **System**, **Light**, and **Dark**. System is the default and follows live OS theme changes. Light and Dark override the system preference and persist across restarts. Resolve the stored preference when the shell opens so the initial frame uses the selected theme.
+In Settings, **Appearance** offers **System**, **Light**, and **Dark**, plus a dropdown **Accent color** palette inspired by Antigravity (**Blue**, **Sky**, **Mint**, **Solar**, **Coral**, **Carbon**) that persists across restarts. System and Blue are the defaults. Resolve the stored preference when the shell opens so the initial frame uses the selected theme and accent.
 
 ## Typography
 
@@ -88,6 +88,15 @@ Use the platform system font. The page title and storage total use the headline 
 ## Layout
 
 Keep the native title bar and native window controls. Use a 224 px inset sidebar on wide windows and an in-flow navigation strip below 768 px. Align the toolbar to the main content. Use the 4 px spacing scale and allow wide toolbars to wrap. On narrow windows, show project and provider on the first line of a row and size and metadata on the second.
+
+### Platform adaptations
+
+Keep one AgentTrim identity on every OS and adapt only where the platform convention is strong. The app sets `data-platform` on the root element from the WebView user agent.
+
+- **macOS.** Use an overlay title bar with a hidden title. The sidebar starts below the traffic lights, and the toolbar and sidebar top move the window.
+- **Linux and Windows.** Keep the native title bar. Raise the root font size so body text matches GNOME and Windows defaults of about 14–15 px.
+- **Windows.** Use tighter control radii and thin, theme-aware scrollbars.
+- **Shortcuts.** Use Command on macOS and Control elsewhere: `R` scans, `F` finds a project, `,` opens Settings, and `[` returns to the overview.
 
 ## Elevation & Depth
 
@@ -107,7 +116,9 @@ Use short color transitions for hover, selection, and theme changes. Honor reduc
 
 - **Sidebar.** Pair simple outline icons with text. Mark the current view with a tinted fill and a visible selection indicator. Place Settings below Projects in the primary navigation.
 - **Toolbar.** Use a page title, the scan action, and scan status. Keep sidebar and toolbar contrast stable as content scrolls.
-- **Inventory table.** Use the opaque panel, clear row boundaries, and a keyboard-visible row focus indicator. Keep logical byte units visible next to values.
+- **Storage summary.** Show the total and one capacity bar split by provider, in the style of the macOS Storage settings pane. Lay it flat on the content surface without cards. The legend is the provider list: a color swatch and name over the size, conversation count, and share. Selecting a provider filters the projects and dims the other segments; selecting it again clears the filter. Per-project shares stay in the table, whose share bars use the provider's color.
+- **Inventory table.** Follow the native table pattern: single-line rows about 30 px tall, alternating row fills instead of rules, and column headers with thin separators. Show the project folder in its own Location column in the system font, with the home folder abbreviated to `~` and truncation at the start. Use a keyboard-visible row focus indicator and keep logical byte units visible next to values. In a project, list conversations the same way: a short ID, the storage path as Location, then Modified, Share, and Size. A disclosure row expands in place into indented label and value rows with icon-only copy buttons, never a card. Show dates as Finder does, with Today and Yesterday.
+- **Destructive actions.** Confirm in an alert sheet: an icon, a question as the title, what happens and how to undo, then Cancel and a red Delete button on the right. Cancel takes initial focus. Explain blockers inside the sheet and disable Delete until they are resolved.
 - **Appearance controls.** In Settings, use a labeled three-option control for System, Light, and Dark. Provide a separate Transparency toggle with state feedback. Follow system accessibility preferences whenever the OS exposes them.
 
 ## Page Archetypes

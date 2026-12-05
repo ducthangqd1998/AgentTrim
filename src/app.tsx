@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 import {
   ArrowDown,
   ArrowLeft,
@@ -11,44 +11,74 @@ import {
   CircleAlert,
   Copy,
   FolderOpen,
-  HardDrive,
-  Layers3,
   Monitor,
   Moon,
+  Pin,
   RefreshCw,
   Search,
   Settings2,
   ShieldCheck,
   Sun,
+  Trash2,
   X,
 } from "lucide-preact";
 import codexIcon from "./assets/codex.svg";
 import antigravityIcon from "./assets/antigravity.svg";
+import claudeIcon from "./assets/claude.svg";
+import logoIcon from "./assets/logo.png";
 import {
   cancelScan,
   compareGroups,
   defaults,
+  emptyPolicy,
+  KEEP_NEWEST,
+  canScan,
   desktop,
+  modAria,
+  modKey,
+  platform,
+  platformNames,
   formatDate,
   formatSize,
   getSettings,
   getSnapshot,
-  groupName,
+  groupLabels,
+  shortPath,
   listEntries,
   pickSource,
+  planCleanup,
+  planRetention,
   providerNames,
+  providers,
+  runCleanup,
+  runAutoCleanup,
+  runRetention,
   sample,
   samplePage,
+  saveAutomation,
+  saveProjectRule,
+  saveRetention,
   saveSettings,
   startScan,
 } from "./inventory";
 import type {
+  Accent,
   Appearance,
+  AutoReport,
+  Automation,
+  Schedule,
+  CleanupPlan,
+  CleanupReport,
+  CleanupSelection,
   Coverage,
   Group,
+  Labeler,
   Page,
+  Policy,
+  ProjectRule,
   Progress,
   Provider,
+  RetentionPlan,
   Settings,
   Snapshot,
   Sort,
@@ -60,10 +90,11 @@ const issues: Record<string, string> = {
   missingPath: "Folder missing or changed",
   permissionDenied: "Permission denied",
   skippedLinkOrMount: "Link or mount skipped",
-  unsafeOrUnsupportedRoot: "Unsafe root or unsupported Linux kernel",
+  unsafeOrUnsupportedRoot: "Folder path is not supported",
   unsupportedLayout: "Storage layout was not recognized",
-  unsupportedPlatform: "Storage scanner is available on Linux",
+  unsupportedPlatform: "Scanning is not supported on this OS",
   skippedSpecialFile: "Special file skipped",
+  skippedSensitiveName: "Credential or config file not counted",
   depthLimit: "Directory depth limit reached",
   entryLimit: "Scan entry limit reached",
   ioError: "Filesystem error",
@@ -75,11 +106,32 @@ const themeOptions = [
   { id: "dark", label: "Dark", icon: Moon },
 ] as const;
 
-const SERIES_COUNT = 6;
+const accentOptions: readonly SelectOption<Accent>[] = [
+  { value: "blue", label: "Blue", swatch: "#3186ff" },
+  { value: "sky", label: "Sky", swatch: "#0ea5e9" },
+  { value: "emerald", label: "Mint", swatch: "#00b95c" },
+  { value: "amber", label: "Solar", swatch: "#ff8a00" },
+  { value: "coral", label: "Coral", swatch: "#fc413d" },
+  { value: "graphite", label: "Carbon", swatch: "#1c1f26" },
+];
+
+const validAccents = new Set<string>(
+  accentOptions.map((option) => option.value),
+);
+
+function normalizeAccent(value: unknown): Accent {
+  if (value === "teal") return "sky";
+  if (value === "rose") return "coral";
+  return typeof value === "string" && validAccents.has(value)
+    ? (value as Accent)
+    : "blue";
+}
+
 
 const providerIcons: Record<Provider, string> = {
   codex: codexIcon,
   antigravity: antigravityIcon,
+  claude: claudeIcon,
 };
 
 function ProviderIcon({
@@ -105,6 +157,7 @@ type SelectOption<T extends string> = {
   value: T;
   label: string;
   provider?: Provider;
+  swatch?: string;
 };
 
 function Dropdown<T extends string>({
@@ -113,12 +166,14 @@ function Dropdown<T extends string>({
   options,
   onChange,
   align = "left",
+  disabled = false,
 }: {
   label: string;
   value: T;
   options: readonly SelectOption<T>[];
   onChange: (value: T) => void;
   align?: "left" | "right";
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(() =>
@@ -129,6 +184,8 @@ function Dropdown<T extends string>({
   );
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  const optionId = (idx: number) => `${listId}-option-${idx}`;
   const selected = options.find((opt) => opt.value === value) ?? options[0];
 
   useEffect(() => {
@@ -199,12 +256,22 @@ function Dropdown<T extends string>({
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={listId}
+        aria-activedescendant={open ? optionId(activeIndex) : undefined}
         aria-label={label}
+        disabled={disabled}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={onTriggerKeyDown}
       >
         {selected.provider && (
           <ProviderIcon provider={selected.provider} size={14} />
+        )}
+        {selected.swatch && (
+          <span
+            class="dropdown-swatch"
+            style={{ backgroundColor: selected.swatch }}
+            aria-hidden="true"
+          />
         )}
         <span class="dropdown-value">{selected.label}</span>
         <span class="dropdown-chevron-cap" aria-hidden="true">
@@ -213,6 +280,7 @@ function Dropdown<T extends string>({
       </button>
       {open && (
         <ul
+          id={listId}
           class={`dropdown-menu ${align === "right" ? "align-right" : ""}`}
           role="listbox"
           aria-label={label}
@@ -223,6 +291,7 @@ function Dropdown<T extends string>({
             return (
               <li
                 key={opt.value}
+                id={optionId(idx)}
                 role="option"
                 aria-selected={isSelected}
                 class={`dropdown-option ${isActive ? "active" : ""} ${isSelected ? "selected" : ""}`}
@@ -238,6 +307,13 @@ function Dropdown<T extends string>({
                 {opt.provider && (
                   <ProviderIcon provider={opt.provider} size={15} />
                 )}
+                {opt.swatch && (
+                  <span
+                    class="dropdown-swatch"
+                    style={{ backgroundColor: opt.swatch }}
+                    aria-hidden="true"
+                  />
+                )}
                 <span class="dropdown-option-label">{opt.label}</span>
               </li>
             );
@@ -252,6 +328,7 @@ const providerFilterOptions: readonly SelectOption<Provider | "all">[] = [
   { value: "all", label: "All providers" },
   { value: "codex", label: "Codex", provider: "codex" },
   { value: "antigravity", label: "Antigravity App", provider: "antigravity" },
+  { value: "claude", label: "Claude Code", provider: "claude" },
 ];
 
 const sortOptions: readonly SelectOption<Sort>[] = [
@@ -259,19 +336,73 @@ const sortOptions: readonly SelectOption<Sort>[] = [
   { value: "modified", label: "Recently modified" },
 ];
 
+/** Seconds after which returning to the window refreshes results. */
+const REFRESH_AFTER = 15 * 60;
+
+/** When a snapshot was taken, and whether it is from an earlier session. */
+const scannedLabel = (report: Snapshot) =>
+  `${report.restored ? "Last scanned" : "Scanned"} ${formatDate(report.finishedAt)}`;
+
 function groupKey(g: Group) {
   return `${g.provider}:${g.project ?? ""}`;
 }
 
+// With the macOS overlay title bar, the chrome itself must move the window.
+const dragRegion =
+  desktop && platform === "macos" ? { "data-tauri-drag-region": true } : {};
+
+const appearanceKey = "agenttrim.appearance";
+
+/** The appearance cached from the last session, so the first frame uses the chosen theme. */
+export function savedAppearance(): Appearance | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(appearanceKey) ?? "null");
+    if (
+      !saved ||
+      !["system", "light", "dark"].includes(saved.theme) ||
+      typeof saved.transparency !== "boolean"
+    ) {
+      return null;
+    }
+    const accent = normalizeAccent(saved.accent);
+    return { theme: saved.theme, transparency: saved.transparency, accent };
+  } catch {
+    return null;
+  }
+}
+
+export function applyAppearance({ theme, transparency, accent }: Appearance) {
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.dataset.transparency = transparency ? "on" : "off";
+  document.documentElement.dataset.accent = normalizeAccent(accent);
+}
+
 export function App() {
   const [view, setView] = useState<"projects" | "settings">("projects");
-  const [settings, setSettings] = useState<Settings>(defaults);
+  const [settings, setSettings] = useState<Settings>(() => ({
+    ...defaults,
+    appearance: savedAppearance() ?? defaults.appearance,
+  }));
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [demo, setDemo] = useState(!desktop);
   const [group, setGroup] = useState<Group | null>(null);
   const [provider, setProvider] = useState<Provider | "all">("all");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("size");
+  const [ruleDialog, setRuleDialog] = useState<Provider | null>(null);
+  const policyOf = (id: Provider): Policy =>
+    settings.retention?.[id] ?? emptyPolicy;
+  async function savePolicy(id: Provider, policy: Policy) {
+    setSettings(await saveRetention(id, policy));
+  }
+  const projectRules = settings.projects ?? {};
+  // A project's own age deletes under any provider, even one without a rule.
+  const projectAges = Object.values(projectRules).some(
+    (rule) => rule.kind === "maxAge",
+  );
+  async function saveRule(project: string, rule: ProjectRule | null) {
+    setSettings(await saveProjectRule(project, rule));
+  }
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(
     null,
   );
@@ -290,37 +421,140 @@ export function App() {
   const activeScan = useRef<number | null>(null);
   const scanButton = useRef<HTMLButtonElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const report = demo ? sample : snapshot;
+
+  // Keyboard shortcuts: Command on macOS, Control elsewhere. Read the latest state via a ref
+  // so the listener is registered once.
+  const shortcuts = useRef<(event: KeyboardEvent) => void>(() => {});
+  shortcuts.current = (event) => {
+    const mod = platform === "macos" ? event.metaKey : event.ctrlKey;
+    if (!mod || event.altKey || event.shiftKey) return;
+    const key = event.key.toLowerCase();
+    if (key === "r") {
+      // Also stops the WebView from reloading the page.
+      event.preventDefault();
+      if (canScan && !scanning) void scan();
+    } else if (key === "f" && report) {
+      event.preventDefault();
+      setView("projects");
+      setGroup(null);
+      requestAnimationFrame(() => searchInput.current?.focus());
+    } else if (key === ",") {
+      event.preventDefault();
+      setView("settings");
+    } else if (key === "[" && view === "projects" && group) {
+      event.preventDefault();
+      setGroup(null);
+    }
+  };
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => shortcuts.current(event);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
   const stale =
     !demo && report && report.scopeRevision !== settings.scopeRevision;
 
   useEffect(() => {
     if (!desktop) return;
-    void getSettings()
-      .then(setSettings)
-      .catch((error) => setNotice({ text: String(error), error: true }));
-    void getSnapshot()
-      .then(setSnapshot)
-      .catch((error) => setNotice({ text: String(error), error: true }));
+    // Show the last session's results at once, then refresh them in the background.
+    void Promise.all([
+      getSettings().then((next) => {
+        setSettings(next);
+        return next;
+      }),
+      getSnapshot().then((next) => {
+        setSnapshot(next);
+        return next;
+      }),
+    ])
+      .then(([next]) => {
+        if (next.scanOnOpen && !next.readWarning && canScan)
+          void scanNow.current(null, true);
+      })
+      .catch((error) => setNotice({ text: String(error), error: true }))
+      .finally(() => (launched.current = true));
   }, []);
 
+  // Coming back to the window after a while refreshes results, as opening it does.
+  const launched = useRef(false);
+  const refreshOnFocus = useRef(() => {});
+  refreshOnFocus.current = () => {
+    // The window gains focus as it opens; the launch scan covers that.
+    if (!launched.current || !canScan || demo || scanning || !settings.scanOnOpen || settings.readWarning)
+      return;
+    if (snapshot && Date.now() / 1000 - snapshot.finishedAt < REFRESH_AFTER) return;
+    void scan(null, true);
+  };
   useEffect(() => {
-    document.documentElement.dataset.theme = settings.appearance.theme;
-    document.documentElement.dataset.transparency = settings.appearance
-      .transparency
-      ? "on"
-      : "off";
+    if (!desktop) return;
+    const onFocus = () => refreshOnFocus.current();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, []);
+
+  // Scheduled cleanup: ask on launch and every 15 minutes. The backend decides whether a run
+  // is due, so this only reports what happened.
+  const autoTick = useRef<() => Promise<void>>(async () => {});
+  // A tick during a scan, such as the launch scan, runs when the scan ends.
+  const autoPending = useRef(false);
+  autoTick.current = async () => {
+    if (scanning) {
+      autoPending.current = true;
+      return;
+    }
+    try {
+      const result = await runAutoCleanup();
+      if (!result) return;
+      setSettings(await getSettings());
+      const message = autoNotice(result);
+      if (result.deleted > 0 || result.failed > 0) void scan(message);
+      else if (result.skipped.length) setNotice(message);
+    } catch (error) {
+      setNotice({ text: `Automatic cleanup: ${String(error)}`, error: true });
+    }
+  };
+  useEffect(() => {
+    if (!desktop || !canScan) return;
+    const first = setTimeout(() => void autoTick.current(), 3000);
+    const every = setInterval(() => void autoTick.current(), 15 * 60 * 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(every);
+    };
+  }, []);
+
+  useEffect(() => applyAppearance(settings.appearance), [settings.appearance]);
+
+  // Focus follows navigation, not snapshot refreshes of the same group.
+  const groupId = group ? groupKey(group) : null;
+  useEffect(() => {
+    if (groupId) detailHeading.current?.focus();
+  }, [groupId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(appearanceKey, JSON.stringify(settings.appearance));
+    } catch {
+      // Storage can be unavailable; the theme then resolves after settings load.
+    }
   }, [settings.appearance]);
 
-  useEffect(() => {
-    if (group) detailHeading.current?.focus();
-  }, [group]);
-
-  async function scan() {
+  /**
+   * Starts a scan. `after` keeps a message, such as a cleanup result, on screen. A
+   * background scan, started by AgentTrim rather than the user, leaves the current message
+   * alone and stays quiet when it cannot start, for example during a cleanup.
+   */
+  async function scan(
+    after: { text: string; error: boolean } | null = null,
+    background = false,
+  ) {
+    // Keep the current page during a scan. Sample groups do not exist in a real snapshot.
+    if (demo) setGroup(null);
     setDemo(false);
-    setGroup(null);
     setFailure([]);
-    setNotice(null);
+    if (!background) setNotice(after);
     setScanning(true);
     setProgress(null);
     activeScan.current = null;
@@ -341,23 +575,40 @@ export function App() {
         activeScan.current = null;
         setScanning(false);
         setProgress(null);
+        if (autoPending.current) {
+          autoPending.current = false;
+          // After this render, so the tick no longer sees a running scan.
+          setTimeout(() => void autoTick.current(), 0);
+        }
         if (message.outcome === "complete" || message.outcome === "partial") {
           void getSnapshot()
             .then((next) => {
               setSnapshot((old) =>
                 old && next && old.scanId > next.scanId ? old : next,
               );
-              setGroup(null);
+              // Stay on the open group when it still exists in the new snapshot.
+              setGroup((open) =>
+                open
+                  ? (next?.groups.find(
+                      (item) => groupKey(item) === groupKey(open),
+                    ) ?? null)
+                  : null,
+              );
             })
             .catch((error) => setNotice({ text: String(error), error: true }));
         } else {
           setFailure(message.sources);
           const cancelled = message.outcome === "cancelled";
+          const unsupported =
+            message.sources.length > 0 &&
+            message.sources.every((source) => "unsupportedPlatform" in source.issues);
           const text = cancelled
             ? "Scan cancelled. Previous results are unchanged."
             : message.outcome === "settingsChanged"
               ? "Scan scope changed. Start another scan to refresh results."
-              : "No enabled source could be scanned. Review your source folders.";
+              : unsupported
+                ? `Scanning is not supported on ${platformNames[platform]}. It runs on macOS, Windows, and Linux.`
+                : "No enabled source could be scanned. Review your source folders.";
           setNotice({ text, error: !cancelled });
           if (cancelled)
             requestAnimationFrame(() => scanButton.current?.focus());
@@ -366,9 +617,12 @@ export function App() {
       if (!finished) activeScan.current = id;
     } catch (error) {
       setScanning(false);
-      setNotice({ text: String(error), error: true });
+      if (!background) setNotice({ text: String(error), error: true });
     }
   }
+
+  const scanNow = useRef(scan);
+  scanNow.current = scan;
 
   async function cancel() {
     if (activeScan.current === null) return;
@@ -398,12 +652,9 @@ export function App() {
     ? [...report.groups].sort((a, b) => compareGroups(a, b, "size"))
     : [];
 
-  const colorIndexByKey = new Map<string, number>();
-  sortedBySize.forEach((item, index) => {
-    colorIndexByKey.set(groupKey(item), index % SERIES_COUNT);
-  });
+  const label = groupLabels(report?.groups ?? []);
 
-  const providerTotals = (["codex", "antigravity"] as const)
+  const providerTotals = providers
     .filter(
       (id) =>
         report &&
@@ -418,7 +669,7 @@ export function App() {
       const fraction =
         !report || BigInt(report.bytes) === 0n
           ? 0
-          : Number((total * 1000n) / BigInt(report.bytes)) / 10;
+          : Number((total * 100_000n) / BigInt(report.bytes)) / 1000;
       return { id, source, total, conversations, fraction };
     });
 
@@ -427,7 +678,7 @@ export function App() {
         .filter(
           (item) =>
             (provider === "all" || provider === item.provider) &&
-            `${groupName(item.project)} ${item.project ?? ""}`
+            `${label(item)} ${item.project ?? ""}`
               .toLocaleLowerCase()
               .includes(search.trim().toLocaleLowerCase()),
         )
@@ -440,20 +691,23 @@ export function App() {
         Skip to content
       </a>
 
-      <aside class="sidebar">
-        <div class="sidebar-brand">
-          <Layers3 size={16} strokeWidth={2} aria-hidden="true" />
+      <aside class="sidebar" {...dragRegion}>
+        <div class="sidebar-brand" {...dragRegion}>
+          <img
+            src={logoIcon}
+            alt=""
+            width={20}
+            height={20}
+            class="brand-logo"
+            aria-hidden="true"
+          />
           <span>AgentTrim</span>
         </div>
 
         <nav class="sidebar-nav" aria-label="Main navigation">
           <button
             class="nav-item"
-            aria-current={
-              view === "projects" && !group && provider === "all"
-                ? "page"
-                : undefined
-            }
+            aria-current={view === "projects" ? "page" : undefined}
             onClick={() => {
               setView("projects");
               setGroup(null);
@@ -468,6 +722,8 @@ export function App() {
           <button
             class="nav-item"
             aria-current={view === "settings" ? "page" : undefined}
+            title={`Settings (${modKey},)`}
+            aria-keyshortcuts={`${modAria}+,`}
             onClick={() => setView("settings")}
           >
             <span class="nav-badge nav-badge-neutral" aria-hidden="true">
@@ -495,23 +751,6 @@ export function App() {
               </button>
               {sourcesOpen && (
                 <>
-                  <button
-                    class="tree-row"
-                    aria-current={
-                      view === "projects" && !group && provider === "all"
-                        ? "true"
-                        : undefined
-                    }
-                    onClick={() => {
-                      setView("projects");
-                      setGroup(null);
-                      setProvider("all");
-                    }}
-                  >
-                    <HardDrive size={13} aria-hidden="true" />
-                    <span class="tree-name">All Storage</span>
-                    <span class="tree-size">{formatSize(report.bytes)}</span>
-                  </button>
                   {providerTotals.map(({ id, source, total }) => (
                     <button
                       key={id}
@@ -530,7 +769,11 @@ export function App() {
                       <ProviderIcon provider={id} size={14} />
                       <span class="tree-name">{providerNames[id]}</span>
                       <span class="tree-size">
-                        {source && !source.recognized ? "—" : formatSize(total)}
+                        {source && !source.recognized ? (
+                          <Unavailable />
+                        ) : (
+                          formatSize(total)
+                        )}
                       </span>
                     </button>
                   ))}
@@ -562,7 +805,7 @@ export function App() {
                       <button
                         key={key}
                         class="tree-row"
-                        title={`${groupName(item.project)} (${providerNames[item.provider]})`}
+                        title={`${item.project ?? label(item)} (${providerNames[item.provider]})`}
                         aria-current={active ? "true" : undefined}
                         onClick={() => {
                           setView("projects");
@@ -570,7 +813,7 @@ export function App() {
                         }}
                       >
                         <ProviderIcon provider={item.provider} size={13} />
-                        <span class="tree-name">{groupName(item.project)}</span>
+                        <span class="tree-name">{label(item)}</span>
                         <span class="tree-size">{formatSize(item.bytes)}</span>
                       </button>
                     );
@@ -582,39 +825,35 @@ export function App() {
 
         <div class="sidebar-footer">
           <ShieldCheck size={13} aria-hidden="true" />
-          <span>Local · Read only</span>
+          <span>Local · Read-only scans</span>
         </div>
       </aside>
 
       <main id="main" class="main" tabIndex={-1}>
-        <header class="toolbar">
-          <div class="toolbar-left">
+        <header class="toolbar" {...dragRegion}>
+          <div class="toolbar-left" {...dragRegion}>
             {view === "settings" ? (
               <h1 class="toolbar-title">Settings</h1>
             ) : group ? (
               <nav class="breadcrumb" aria-label="Breadcrumb">
-                <button class="breadcrumb-link" onClick={() => setGroup(null)}>
+                <button
+                  class="breadcrumb-link"
+                  title={`Back to Overview (${modKey}[)`}
+                  aria-keyshortcuts={`${modAria}+[`}
+                  onClick={() => setGroup(null)}
+                >
                   <ArrowLeft size={13} aria-hidden="true" />
                   <span>Overview</span>
                 </button>
-                <ChevronRight
-                  size={13}
-                  class="breadcrumb-sep"
-                  aria-hidden="true"
-                />
-                <span class="breadcrumb-current">
-                  <ProviderIcon provider={group.provider} size={14} />
-                  <span>{groupName(group.project)}</span>
-                </span>
               </nav>
             ) : (
-              <span class="toolbar-title">
+              <span class="toolbar-title" {...dragRegion}>
                 {provider === "all"
                   ? "Storage Overview"
                   : providerNames[provider]}
               </span>
             )}
-            {demo && <span class="badge">Sample</span>}
+            {demo && view === "projects" && <span class="badge">Sample</span>}
           </div>
 
           <div class="toolbar-right">
@@ -635,8 +874,10 @@ export function App() {
                 <label class="tb-search">
                   <Search size={13} aria-hidden="true" />
                   <input
+                    ref={searchInput}
                     aria-label="Find projects"
-                    placeholder="Search…"
+                    aria-keyshortcuts={`${modAria}+F`}
+                    placeholder={`Search  ${modKey}F`}
                     value={search}
                     onInput={(event) => setSearch(event.currentTarget.value)}
                   />
@@ -669,15 +910,13 @@ export function App() {
                 Cancel scan
               </button>
             ) : (
-              desktop &&
-              view === "projects" && (
+              canScan && (
                 <button
                   ref={scanButton}
                   class="tb-btn primary"
-                  onClick={() => {
-                    setView("projects");
-                    void scan();
-                  }}
+                  title={`Scan (${modKey}R)`}
+                  aria-keyshortcuts={`${modAria}+R`}
+                  onClick={() => void scan()}
                 >
                   <RefreshCw size={13} aria-hidden="true" />
                   <span>{snapshot ? "Rescan" : "Scan now"}</span>
@@ -692,7 +931,7 @@ export function App() {
             <span class="spinner" aria-hidden="true" />
             <span>
               {progress
-                ? `Scanning ${providerNames[progress.provider]} · ${progress.count.toLocaleString()} filesystem items checked`
+                ? `Scanning ${providerNames[progress.provider]} · ${progress.count.toLocaleString()} filesystem entries checked`
                 : "Starting scan…"}
             </span>
             {snapshot && (
@@ -769,11 +1008,34 @@ export function App() {
                       ))}
                     </div>
                   </div>
+                  <div class="setting-row">
+                    <div class="setting-copy">
+                      <strong>Accent color</strong>
+                      <p>
+                        Highlight color for buttons, selections, and active
+                        controls.
+                      </p>
+                    </div>
+                    <Dropdown
+                      label="Accent color"
+                      value={settings.appearance.accent ?? "blue"}
+                      options={accentOptions}
+                      align="right"
+                      disabled={savingAppearance}
+                      onChange={(accent) =>
+                        void changeAppearance({
+                          ...settings.appearance,
+                          accent,
+                        })
+                      }
+                    />
+                  </div>
                   <label class="setting-row">
                     <span class="setting-copy">
-                      <strong>Sidebar transparency</strong>
+                      <strong>Transparency</strong>
                       <span class="muted-caption">
-                        Subtle translucent backdrop on sidebar and toolbar.
+                        Translucent sidebar and toolbar. Off uses opaque
+                        surfaces.
                       </span>
                     </span>
                     <input
@@ -794,28 +1056,146 @@ export function App() {
 
               <section class="settings-block">
                 <h2>Storage locations</h2>
-                <div class="source-list">
+                <ul class="settings-card source-list">
                   {settings.sources.map((source) => (
-                    <SourceEditor
+                    <SourceRow
                       key={source.provider}
                       source={source}
+                      coverage={
+                        failure.find(
+                          (item) => item.provider === source.provider,
+                        ) ??
+                        snapshot?.sources.find(
+                          (item) => item.provider === source.provider,
+                        )
+                      }
+                      scopeRevision={settings.scopeRevision}
+                      hasSnapshot={snapshot !== null}
                       onSave={setSettings}
                     />
                   ))}
-                </div>
-                {!desktop && (
-                  <p class="muted-caption">
-                    Open the desktop app to change folders or start a scan.
-                  </p>
+                </ul>
+                <p class="settings-footnote">
+                  {desktop
+                    ? "AgentTrim reads included folders without changing them. Exclusions are paths inside the folder, one per line."
+                    : "Open the desktop app to change folders or start a scan."}
+                </p>
+                {desktop && (
+                  <div class="settings-card scan-on-open">
+                    <label class="setting-row">
+                      <span class="setting-copy">
+                        <strong>Scan automatically</strong>
+                        <span class="muted-caption">
+                          When AgentTrim opens, and when you return to it after
+                          15 minutes. The last results show while it scans.
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        class="switch"
+                        checked={settings.scanOnOpen ?? true}
+                        disabled={settings.readWarning}
+                        onChange={(event) => {
+                          const on = event.currentTarget.checked;
+                          void saveSettings(null, null, on)
+                            .then(setSettings)
+                            .catch((error) =>
+                              setNotice({ text: String(error), error: true }),
+                            );
+                        }}
+                      />
+                    </label>
+                  </div>
                 )}
               </section>
+
+              {desktop && (
+                <section class="settings-block">
+                  <h2>Cleanup rules</h2>
+                  <ul class="settings-card source-list">
+                    {settings.sources.map((source) => (
+                      <RuleRow
+                        key={source.provider}
+                        provider={source.provider}
+                        policy={policyOf(source.provider)}
+                        enabled={source.enabled}
+                        projectAges={projectAges}
+                        rulesKey={JSON.stringify(projectRules)}
+                        scanId={
+                          snapshot && !demo && !snapshot.restored
+                            ? snapshot.scanId
+                            : null
+                        }
+                        onChange={(policy) => savePolicy(source.provider, policy)}
+                        onReview={() => setRuleDialog(source.provider)}
+                      />
+                    ))}
+                    <ProjectRulesRow
+                      rules={projectRules}
+                      groups={snapshot && !demo ? snapshot.groups : null}
+                      onChange={saveRule}
+                    />
+                    <AutomationRow
+                      automation={settings.automation ?? defaults.automation}
+                      hasRules={settings.sources.some(
+                        (source) =>
+                          source.enabled &&
+                          (projectAges || isActive(policyOf(source.provider))),
+                      )}
+                      onChange={async (schedule, lowSpaceGib) =>
+                        setSettings(await saveAutomation(schedule, lowSpaceGib))
+                      }
+                    />
+                  </ul>
+                  <p class="settings-footnote">
+                    The {KEEP_NEWEST} newest conversations of each project,
+                    anything changed in the last day, and projects you keep are
+                    never deleted. To keep a project or give it its own age,
+                    open it and choose its cleanup. Every deletion leaves a
+                    backup in the Trash.
+                  </p>
+                </section>
+              )}
+              {ruleDialog && snapshot && (
+                <RetentionDialog
+                  provider={ruleDialog}
+                  policy={policyOf(ruleDialog)}
+                  projectAges={projectAges}
+                  scanId={snapshot.scanId}
+                  onClose={() => setRuleDialog(null)}
+                  onDone={(result) => {
+                    setRuleDialog(null);
+                    void scan(cleanupNotice(result));
+                  }}
+                />
+              )}
             </div>
           ) : group && report ? (
             <ProjectDetail
+              key={`${report.scanId}:${groupKey(group)}`}
               group={group}
+              label={label(group)}
               report={report}
               demo={demo}
               heading={detailHeading}
+              busy={
+                scanning
+                  ? "Wait for the scan to finish"
+                  : report.restored
+                    ? "Scan again before deleting: these results are from an earlier session"
+                    : null
+              }
+              onCleaned={(result) => void scan(cleanupNotice(result))}
+              rule={
+                group.project === null
+                  ? null
+                  : (projectRules[group.project] ?? null)
+              }
+              onRuleChange={
+                desktop && !demo && group.project !== null
+                  ? (rule) => saveRule(group.project as string, rule)
+                  : undefined
+              }
             />
           ) : report ? (
             <div class="overview-view">
@@ -855,8 +1235,8 @@ export function App() {
                 report={report}
                 demo={demo}
                 providerTotals={providerTotals}
-                sortedBySize={sortedBySize}
-                onSelectGroup={setGroup}
+                selected={provider}
+                onSelectProvider={setProvider}
               />
 
               <section class="table-section" aria-label="Projects">
@@ -872,7 +1252,8 @@ export function App() {
                 <ProjectTable
                   groups={filteredGroups}
                   totalBytes={BigInt(report.bytes)}
-                  colorIndexByKey={colorIndexByKey}
+                  label={label}
+                  sort={sort}
                   open={setGroup}
                   clear={
                     search || provider !== "all"
@@ -893,14 +1274,18 @@ export function App() {
                 <h1>
                   {scanning
                     ? "Scanning local storage…"
-                    : "No storage snapshot yet"}
+                    : desktop && !canScan
+                      ? `Scanning is not supported on ${platformNames[platform]}`
+                      : "No storage snapshot yet"}
                 </h1>
                 <p>
                   {scanning
                     ? progress
-                      ? `Checking ${providerNames[progress.provider]} (${progress.count.toLocaleString()} items observed). Results will appear automatically when complete.`
+                      ? `Checking ${providerNames[progress.provider]} (${progress.count.toLocaleString()} filesystem entries checked). Results will appear automatically when complete.`
                       : "Initializing read-only scan across enabled sources."
-                    : "Run a read-only scan of Codex and Antigravity App storage to inspect disk usage by project and conversation."}
+                    : desktop && !canScan
+                      ? "Scanning runs on macOS, Windows, and Linux. Explore the interface with sample data."
+                      : "Run a read-only scan of Codex, Antigravity App, and Claude Code storage to inspect disk usage by project and conversation."}
                 </p>
                 {scanning ? (
                   <div class="indeterminate-track" aria-hidden="true">
@@ -908,7 +1293,7 @@ export function App() {
                   </div>
                 ) : (
                   <div class="empty-actions">
-                    {desktop && (
+                    {canScan && (
                       <button
                         class="tb-btn primary"
                         onClick={() => void scan()}
@@ -918,7 +1303,7 @@ export function App() {
                       </button>
                     )}
                     <button
-                      class="tb-btn"
+                      class={canScan ? "tb-btn" : "tb-btn primary"}
                       onClick={() => {
                         setDemo(true);
                         setGroup(null);
@@ -944,7 +1329,7 @@ export function App() {
           <span class="statusbar-group">
             {scanning
               ? progress
-                ? `Scanning ${providerNames[progress.provider]} · ${progress.count.toLocaleString()} items checked`
+                ? `Scanning ${providerNames[progress.provider]} · ${progress.count.toLocaleString()} filesystem entries checked`
                 : "Starting scan…"
               : report
                 ? `${report.groups.length.toLocaleString()} projects · ${report.count.toLocaleString()} conversations · ${formatSize(report.bytes)}`
@@ -954,8 +1339,8 @@ export function App() {
             {demo
               ? "Synthetic inventory"
               : report
-                ? `Scanned ${formatDate(report.finishedAt)}`
-                : "Local · Read only"}
+                ? scannedLabel(report)
+                : "Local · Read-only scans"}
           </span>
         </footer>
       </main>
@@ -963,12 +1348,23 @@ export function App() {
   );
 }
 
+function Unavailable() {
+  return (
+    <>
+      <span aria-hidden="true">—</span>
+      <span class="sr-only">Unavailable</span>
+    </>
+  );
+}
+
+/** Total storage, split by provider in one capacity bar. Its legend is the provider list, and
+ * selecting a provider filters the projects below. Per-project detail lives in the table. */
 function AnalyticsStrip({
   report,
   demo,
   providerTotals,
-  sortedBySize,
-  onSelectGroup,
+  selected,
+  onSelectProvider,
 }: {
   report: Snapshot;
   demo: boolean;
@@ -979,222 +1375,89 @@ function AnalyticsStrip({
     conversations: number;
     fraction: number;
   }[];
-  sortedBySize: Group[];
-  onSelectGroup: (group: Group) => void;
+  selected: Provider | "all";
+  onSelectProvider: (provider: Provider | "all") => void;
 }) {
-  const totalBytes = BigInt(report.bytes);
-  const largest = sortedBySize[0];
-  const topSlices = sortedBySize.slice(0, 5);
-  const restBytes = sortedBySize
-    .slice(5)
-    .reduce((sum, item) => sum + BigInt(item.bytes), 0n);
-
-  const slices: {
-    key: string;
-    label: string;
-    bytes: bigint;
-    fraction: number;
-    series: number;
-    group?: Group;
-  }[] = topSlices.map((item, index) => ({
-    key: groupKey(item),
-    label: groupName(item.project),
-    bytes: BigInt(item.bytes),
-    fraction:
-      totalBytes === 0n
-        ? 0
-        : Number((BigInt(item.bytes) * 1000n) / totalBytes) / 10,
-    series: index % SERIES_COUNT,
-    group: item,
-  }));
-
-  if (restBytes > 0n) {
-    slices.push({
-      key: "other",
-      label: "Other projects",
-      bytes: restBytes,
-      fraction:
-        totalBytes === 0n
-          ? 0
-          : Number((restBytes * 1000n) / totalBytes) / 10,
-      series: 5,
-    });
-  }
-
-  const radius = 44;
-  const circumference = 2 * Math.PI * radius;
-  let offset = 0;
+  const visible = providerTotals.filter(
+    ({ source, total }) => total > 0n && source?.recognized !== false,
+  );
 
   return (
-    <section class="analytics-strip" aria-label="Storage summary">
-      <div class="metric-card">
-        <div class="col-title">Total logical size</div>
-        <div class="kpi-value">{formatSize(report.bytes)}</div>
-        <div class="kpi-sub">
-          {demo
-            ? "Synthetic inventory"
-            : `Scanned ${formatDate(report.finishedAt)}`}
-        </div>
-        <dl class="stat-list">
-          <div>
-            <dt>Projects</dt>
-            <dd>{report.groups.length.toLocaleString()}</dd>
-          </div>
-          <div>
-            <dt>Conversations</dt>
-            <dd>{report.count.toLocaleString()}</dd>
-          </div>
-          {largest && (
-            <div>
-              <dt>Largest</dt>
-              <dd class="stat-truncate" title={groupName(largest.project)}>
-                {groupName(largest.project)} ({formatSize(largest.bytes)})
-              </dd>
-            </div>
-          )}
-        </dl>
-      </div>
-
-      <div class="chart-card">
-        <div class="col-title">Storage by project</div>
-        <div class="donut-layout">
-          <div class="donut-wrap">
-            <svg
-              viewBox="0 0 116 116"
-              width="112"
-              height="112"
-              class="donut-svg"
-              aria-hidden="true"
-            >
-              <circle
-                cx="58"
-                cy="58"
-                r={radius}
-                fill="none"
-                stroke="var(--track)"
-                stroke-width="18"
-              />
-              {slices.map((slice) => {
-                const dash = (slice.fraction / 100) * circumference;
-                const currentOffset = offset;
-                offset += dash;
-                return (
-                  <circle
-                    key={slice.key}
-                    cx="58"
-                    cy="58"
-                    r={radius}
-                    fill="none"
-                    class={`donut-slice series-stroke-${slice.series}`}
-                    stroke-width="18"
-                    stroke-dasharray={`${Math.max(dash - 1.5, 0)} ${circumference}`}
-                    stroke-dashoffset={-currentOffset}
-                    transform="rotate(-90 58 58)"
-                  />
-                );
-              })}
-            </svg>
-            <div class="donut-center" aria-hidden="true">
-              <strong>{report.groups.length}</strong>
-              <span>{report.groups.length === 1 ? "project" : "projects"}</span>
-            </div>
-          </div>
-
-          <ul class="donut-legend">
-            {slices.map((slice) => (
-              <li key={slice.key}>
-                {slice.group ? (
-                  <button
-                    class="legend-btn"
-                    onClick={() => onSelectGroup(slice.group!)}
-                  >
-                    <span
-                      class={`dot series-${slice.series}`}
-                      aria-hidden="true"
-                    />
-                    <span class="legend-name">{slice.label}</span>
-                    <span class="legend-pct">{Math.round(slice.fraction)}%</span>
-                    <span class="legend-val">{formatSize(slice.bytes)}</span>
-                  </button>
-                ) : (
-                  <div class="legend-row">
-                    <span
-                      class={`dot series-${slice.series}`}
-                      aria-hidden="true"
-                    />
-                    <span class="legend-name">{slice.label}</span>
-                    <span class="legend-pct">{Math.round(slice.fraction)}%</span>
-                    <span class="legend-val">{formatSize(slice.bytes)}</span>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-
-          <table class="sr-only">
-            <caption>Storage share by project</caption>
-            <thead>
-              <tr>
-                <th>Project</th>
-                <th>Size</th>
-                <th>Share</th>
-              </tr>
-            </thead>
-            <tbody>
-              {slices.map((slice) => (
-                <tr key={slice.key}>
-                  <td>{slice.label}</td>
-                  <td>{formatSize(slice.bytes)}</td>
-                  <td>{Math.round(slice.fraction)}%</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+    <section class="storage-summary" aria-label="Storage summary">
+      <div class="summary-total">
+        <div class="summary-value">{formatSize(report.bytes)}</div>
+        <div class="summary-caption">
+          {report.count.toLocaleString()}{" "}
+          {report.count === 1 ? "conversation" : "conversations"} in{" "}
+          {report.groups.length.toLocaleString()}{" "}
+          {report.groups.length === 1 ? "project" : "projects"}
+          {" · "}
+          {demo ? "Synthetic inventory" : scannedLabel(report)}
         </div>
       </div>
 
-      <div class="provider-card-box">
-        <div class="col-title">By provider</div>
-        <div class="provider-bars">
-          {providerTotals.map(({ id, source, total, conversations, fraction }) => (
-            <div class={`provider-row ${id}`} key={id}>
-              <div class="provider-row-head">
-                <ProviderIcon provider={id} size={15} />
-                <span class="provider-row-name">{providerNames[id]}</span>
-                <span class="provider-row-pct">
-                  {source && !source.recognized
-                    ? "Unavailable"
-                    : `${Math.round(fraction)}%`}
-                </span>
-                <strong class="provider-row-val">
-                  {source && !source.recognized ? "—" : formatSize(total)}
-                </strong>
-              </div>
-              {(source?.recognized || demo) && (
-                <div class="bar-track" aria-hidden="true">
-                  <span
-                    class={`bar-fill ${id}`}
-                    style={{ width: `${Math.max(fraction, fraction > 0 ? 2 : 0)}%` }}
-                  />
-                </div>
-              )}
-              <div class="provider-row-meta">
-                <span>
-                  {conversations.toLocaleString()}{" "}
-                  {conversations === 1 ? "conversation" : "conversations"}
-                </span>
-                {id === "antigravity" && !demo && (
-                  <span>
-                    <code>brain/</code> only
-                  </span>
-                )}
-              </div>
-            </div>
+      {visible.length > 0 && (
+        <div
+          class="capacity-bar"
+          role="img"
+          aria-label={`Storage by provider: ${visible
+            .map(
+              ({ id, total, fraction }) =>
+                `${providerNames[id]} ${formatSize(total)} (${percent(fraction)})`,
+            )
+            .join(", ")}`}
+        >
+          {visible.map(({ id, total, fraction }) => (
+            <span
+              key={id}
+              class={`capacity-part provider-bg-${id}${selected !== "all" && selected !== id ? " dimmed" : ""}`}
+              style={{ flexGrow: Number(total) / 1048576 }}
+              title={`${providerNames[id]} · ${formatSize(total)} · ${percent(fraction)}`}
+            />
           ))}
         </div>
-      </div>
+      )}
+
+      <ul class="capacity-legend" aria-label="Storage by provider">
+        {providerTotals.map(({ id, source, total, conversations, fraction }) => {
+          const unavailable = source !== undefined && !source.recognized;
+          const active = selected === id;
+          return (
+            <li key={id}>
+              <button
+                type="button"
+                class={`legend-btn${active ? " active" : ""}`}
+                aria-pressed={active}
+                title={
+                  active
+                    ? "Show all providers"
+                    : `Show only ${providerNames[id]} projects`
+                }
+                onClick={() => onSelectProvider(active ? "all" : id)}
+              >
+                <span class={`dot ${id}`} aria-hidden="true" />
+                <span class="legend-name">{providerNames[id]}</span>
+                <span class="legend-figures">
+                  <strong class="legend-val">
+                    {unavailable ? <Unavailable /> : formatSize(total)}
+                  </strong>
+                  <span class="legend-meta">
+                    {unavailable
+                      ? "Layout not recognized"
+                      : `${conversations.toLocaleString()} ${conversations === 1 ? "conversation" : "conversations"} · ${percent(fraction)}`}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
+}
+
+function percent(fraction: number) {
+  return fraction > 0 && fraction < 1 ? "<1%" : `${Math.round(fraction)}%`;
 }
 
 function CoverageList({ sources }: { sources: Coverage[] }) {
@@ -1216,16 +1479,27 @@ function CoverageList({ sources }: { sources: Coverage[] }) {
   );
 }
 
+function SortMark({ active }: { active: boolean }) {
+  return active ? (
+    <>
+      <ArrowDown size={11} aria-hidden="true" />
+      <span class="sr-only">, sorted descending</span>
+    </>
+  ) : null;
+}
+
 function ProjectTable({
   groups,
   totalBytes,
-  colorIndexByKey,
+  label,
+  sort,
   open,
   clear,
 }: {
   groups: Group[];
   totalBytes: bigint;
-  colorIndexByKey: Map<string, number>;
+  label: Labeler;
+  sort: Sort;
   open: (group: Group) => void;
   clear?: () => void;
 }) {
@@ -1250,39 +1524,37 @@ function ProjectTable({
     <div class="project-table" role="table" aria-label="Projects">
       <div class="table-columns" role="row">
         <span role="columnheader">Project</span>
+        <span role="columnheader" class="col-location">Location</span>
         <span role="columnheader">Provider</span>
         <span role="columnheader" class="col-num">
-          Items
+          Conversations
         </span>
         <span role="columnheader" class="col-num">
           Share
         </span>
         <span role="columnheader" class="col-num col-size-head">
-          Size <ArrowDown size={11} aria-hidden="true" />
+          Size <SortMark active={sort === "size"} />
         </span>
       </div>
       {groups.map((item) => {
         const key = groupKey(item);
-        const seriesIdx = colorIndexByKey.get(key) ?? 0;
         const pct =
           totalBytes === 0n
             ? 0
-            : Number((BigInt(item.bytes) * 1000n) / totalBytes) / 10;
+            : Number((BigInt(item.bytes) * 100_000n) / totalBytes) / 1000;
         return (
           <div class="table-row" role="row" key={key}>
             <span class="project-cell" role="cell">
-              <span
-                class={`dot series-${seriesIdx}`}
-                aria-hidden="true"
-              />
-              <span class="project-label">
-                <button class="project-link" onClick={() => open(item)}>
-                  {groupName(item.project)}
-                </button>
-                <small title={item.project ?? undefined}>
-                  {item.project ?? "Unassigned · project path unavailable"}
-                </small>
-              </span>
+              <button class="project-link" onClick={() => open(item)}>
+                {label(item)}
+              </button>
+            </span>
+            <span role="cell" class="location-cell" title={item.project ?? undefined}>
+              {item.project ? (
+                <bdi>{shortPath(item.project)}</bdi>
+              ) : (
+                <span class="location-none">Path unavailable</span>
+              )}
             </span>
             <span role="cell" class="provider-cell">
               <ProviderIcon provider={item.provider} size={15} />
@@ -1292,23 +1564,20 @@ function ProjectTable({
               {item.count.toLocaleString()}
               <span class="count-unit">
                 {" "}
-                {item.count === 1 ? "item" : "items"}
+                {item.count === 1 ? "conversation" : "conversations"}
               </span>
             </span>
             <span role="cell" class="share-cell">
               <span class="mini-track" aria-hidden="true">
                 <span
-                  class={`mini-fill series-bg-${seriesIdx}`}
+                  class={`mini-fill provider-bg-${item.provider}`}
                   style={{ width: `${Math.max(pct, pct > 0 ? 3 : 0)}%` }}
                 />
               </span>
-              <span class="share-pct num">
-                {pct < 1 && pct > 0 ? "<1%" : `${Math.round(pct)}%`}
-              </span>
+              <span class="share-pct num">{percent(pct)}</span>
             </span>
             <span role="cell" class="num size-cell">
-              <span>{formatSize(item.bytes)}</span>
-              <ChevronRight size={13} aria-hidden="true" />
+              {formatSize(item.bytes)}
             </span>
           </div>
         );
@@ -1319,21 +1588,44 @@ function ProjectTable({
 
 function ProjectDetail({
   group,
+  label,
   report,
   demo,
   heading,
+  busy,
+  onCleaned,
+  rule,
+  onRuleChange,
 }: {
   group: Group;
+  label: string;
   report: Snapshot;
   demo: boolean;
   heading: { current: HTMLHeadingElement | null };
+  /** Why cleanup waits, such as a running scan; null when it can start. */
+  busy: string | null;
+  onCleaned: (report: CleanupReport) => void;
+  /** The project's own cleanup rule; null when its provider's rule applies. */
+  rule: ProjectRule | null;
+  /** Absent when the project cannot have a rule: no path, or no desktop app. */
+  onRuleChange?: (rule: ProjectRule | null) => Promise<void>;
 }) {
   const [sort, setSort] = useState<Sort>("size");
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [cleanup, setCleanup] = useState<CleanupSelection | null>(null);
+  const canClean = desktop && !demo;
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState("");
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const groupBytes = BigInt(group.bytes);
+  // A project rule follows the path, so it also covers this project under other providers.
+  const elsewhere = report.groups
+    .filter(
+      (other) =>
+        other.project === group.project && other.provider !== group.provider,
+    )
+    .map((other) => providerNames[other.provider]);
 
   function copyPath(path: string) {
     if (!navigator.clipboard) return;
@@ -1368,35 +1660,37 @@ function ProjectDetail({
       <div class="detail-head">
         <div class="detail-identity">
           <h1 ref={heading} tabIndex={-1}>
-            {groupName(group.project)}
+            <span title={providerNames[group.provider]}>
+              <ProviderIcon provider={group.provider} size={18} />
+            </span>
+            <span class="sr-only">{providerNames[group.provider]}: </span>
+            {label}
           </h1>
-          {group.project ? (
-            <code class="detail-path">{group.project}</code>
-          ) : (
-            <span class="detail-path-empty">
-              Project path unavailable for this group
-            </span>
-          )}
+          <div class="detail-sub">
+            {group.project ? (
+              <span class="detail-path" title={group.project}>
+                <bdi>{shortPath(group.project)}</bdi>
+              </span>
+            ) : (
+              <span class="detail-path-empty">Project path unavailable</span>
+            )}
+            {onRuleChange && rule && elsewhere.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>Its cleanup rule also covers {elsewhere.join(" and ")}</span>
+              </>
+            )}
+          </div>
         </div>
-        <div class="detail-stats">
-          <div class="detail-stat">
-            <span class="detail-stat-label">Provider</span>
-            <span class="detail-stat-val">
-              <ProviderIcon provider={group.provider} size={14} />
-              <span>{providerNames[group.provider]}</span>
-            </span>
-          </div>
-          <div class="detail-stat">
-            <span class="detail-stat-label">Conversations</span>
-            <span class="detail-stat-val num">
-              {group.count.toLocaleString()}
-            </span>
-          </div>
-          <div class="detail-stat">
-            <span class="detail-stat-label">Logical size</span>
-            <span class="detail-stat-val detail-stat-accent num">
-              {formatSize(group.bytes)}
-            </span>
+        <div class="detail-total">
+          <div class="summary-value">{formatSize(group.bytes)}</div>
+          <div class="summary-caption">
+            {percent(
+              BigInt(report.bytes) === 0n
+                ? 0
+                : Number((groupBytes * 100_000n) / BigInt(report.bytes)) / 1000,
+            )}{" "}
+            of scanned storage
           </div>
         </div>
       </div>
@@ -1404,11 +1698,27 @@ function ProjectDetail({
       <div class="detail-list-bar">
         <h2>Conversations</h2>
         <div class="detail-list-controls">
-          {page && (
-            <span class="section-meta">
-              {page.entries.length > 0
-                ? `${offset + 1}–${offset + page.entries.length} of ${page.total.toLocaleString()}`
-                : "0 items"}
+          <span class="section-meta">
+            {group.count.toLocaleString()}{" "}
+            {group.count === 1 ? "conversation" : "conversations"}
+          </span>
+          {onRuleChange && (
+            <span
+              class="rule-field"
+              title="Cleanup rules for this project, under every provider"
+            >
+              <span aria-hidden="true">Cleanup</span>
+              <Dropdown
+                label="Cleanup rules for this project"
+                value={ruleValue(rule)}
+                options={projectRuleOptions}
+                align="right"
+                onChange={(value) =>
+                  void onRuleChange(parseRuleValue(value)).catch((failure) =>
+                    setError(String(failure)),
+                  )
+                }
+              />
             </span>
           )}
           <Dropdown
@@ -1421,8 +1731,41 @@ function ProjectDetail({
               setSort(next);
             }}
           />
+          {canClean && (
+            <button
+              type="button"
+              class="tb-btn"
+              disabled={busy !== null}
+              title={busy ?? undefined}
+              onClick={() =>
+                setCleanup({
+                  scanId: report.scanId,
+                  provider: group.provider,
+                  project: group.project,
+                  conversationIds: selected.size ? [...selected] : null,
+                })
+              }
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              {selected.size
+                ? `Delete ${selected.size.toLocaleString()}…`
+                : "Delete All…"}
+            </button>
+          )}
         </div>
       </div>
+      {cleanup && (
+        <CleanupDialog
+          selection={cleanup}
+          label={label}
+          onClose={() => setCleanup(null)}
+          onDone={(result) => {
+            setCleanup(null);
+            setSelected(new Set());
+            onCleaned(result);
+          }}
+        />
+      )}
 
       {error && (
         <p role="alert" class="inline-alert warning">
@@ -1436,12 +1779,39 @@ function ProjectDetail({
       )}
       {page && (
         <>
-          <div class="entries-header" aria-hidden="true">
-            <span>Conversation</span>
-            <span>Modified</span>
-            <span class="col-num">Share</span>
-            <span class="col-num col-size-head">
-              Size <ArrowDown size={11} />
+          <div class="entries-header">
+            <span class="entry-head-first">
+              {canClean && (
+                <input
+                  type="checkbox"
+                  class="entry-check"
+                  aria-label="Select all conversations on this page"
+                  checked={
+                    page.entries.length > 0 &&
+                    page.entries.every((entry) => selected.has(entry.conversationId))
+                  }
+                  onChange={(event) => {
+                    const on = event.currentTarget.checked;
+                    setSelected((old) => {
+                      const next = new Set(old);
+                      for (const entry of page.entries)
+                        on
+                          ? next.add(entry.conversationId)
+                          : next.delete(entry.conversationId);
+                      return next;
+                    });
+                  }}
+                />
+              )}
+              <span aria-hidden="true">Conversation</span>
+            </span>
+            <span class="col-location" aria-hidden="true">Location</span>
+            <span class="col-sort-head" aria-hidden="true">
+              Modified <SortMark active={sort === "modified"} />
+            </span>
+            <span class="col-num col-share" aria-hidden="true">Share</span>
+            <span class="col-num col-size-head" aria-hidden="true">
+              Size <SortMark active={sort === "size"} />
             </span>
           </div>
           <ul class="entries">
@@ -1449,25 +1819,52 @@ function ProjectDetail({
               const pct =
                 groupBytes === 0n
                   ? 0
-                  : Number((BigInt(entry.bytes) * 1000n) / groupBytes) / 10;
+                  : Number((BigInt(entry.bytes) * 100_000n) / groupBytes) / 1000;
               return (
                 <li key={`${entry.conversationId}:${entry.paths[0]}`}>
                   <details class="entry-details">
                     <summary class="entry-row">
                       <span class="entry-id-cell">
+                        {canClean && (
+                          <input
+                            type="checkbox"
+                            class="entry-check"
+                            aria-label={`Select conversation ${entry.conversationId}`}
+                            checked={selected.has(entry.conversationId)}
+                            onClick={(event) => event.stopPropagation()}
+                            onChange={(event) => {
+                              const on = event.currentTarget.checked;
+                              setSelected((old) => {
+                                const next = new Set(old);
+                                on
+                                  ? next.add(entry.conversationId)
+                                  : next.delete(entry.conversationId);
+                                return next;
+                              });
+                            }}
+                          />
+                        )}
                         <ChevronRight
                           size={14}
                           class="entry-chevron"
                           aria-hidden="true"
                         />
                         <code class="entry-id" title={entry.conversationId}>
-                          {entry.conversationId}
+                          {entry.conversationId.slice(0, 8)}
                         </code>
                         {entry.archived && (
                           <span class="entry-tag">Archived</span>
                         )}
                         {entry.mapping === "compressed" && (
-                          <span class="entry-tag entry-tag-muted">.zst</span>
+                          <span class="entry-tag">Compressed</span>
+                        )}
+                      </span>
+                      <span class="entry-location-cell" title={entry.paths.join("\n")}>
+                        <span class="entry-location">
+                          <bdi>{entry.paths[0]}</bdi>
+                        </span>
+                        {entry.paths.length > 1 && (
+                          <span class="entry-more">+{entry.paths.length - 1}</span>
                         )}
                       </span>
                       <span class="entry-date num">
@@ -1476,64 +1873,60 @@ function ProjectDetail({
                       <span class="entry-share">
                         <span class="mini-track" aria-hidden="true">
                           <span
-                            class={`mini-fill ${entry.provider}`}
+                            class={`mini-fill provider-bg-${group.provider}`}
                             style={{
                               width: `${Math.max(pct, pct > 0 ? 4 : 0)}%`,
                             }}
                           />
                         </span>
                         <span class="share-pct num">
-                          {pct < 1 && pct > 0 ? "<1%" : `${Math.round(pct)}%`}
+                          {percent(pct)}
                         </span>
                       </span>
                       <strong class="entry-size num">
                         {formatSize(entry.bytes)}
                       </strong>
                     </summary>
-                    <div class="entry-paths">
-                      <div class="entry-paths-card">
-                        <div class="entry-paths-label">
-                          {entry.paths.length > 1
-                            ? `Storage paths (${entry.paths.length})`
-                            : "Storage path"}
-                        </div>
-                        {entry.paths.map((path) => (
-                          <div class="entry-path-row" key={path}>
-                            <code>{path}</code>
-                            <button
-                              type="button"
-                              class="copy-btn"
-                              aria-label={`Copy path ${path}`}
-                              onClick={() => copyPath(path)}
-                            >
-                              {copiedPath === path ? (
-                                <>
-                                  <Check size={12} aria-hidden="true" />
-                                  <span>Copied</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy size={12} aria-hidden="true" />
-                                  <span>Copy</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        ))}
-                        {entry.mapping !== "recorded" && (
-                          <p class="entry-note">
-                            <CircleAlert size={12} aria-hidden="true" />
-                            <span>
-                              {entry.mapping === "compressed"
-                                ? "Compressed rollout header was not opened."
-                                : entry.mapping === "providerUnverified"
-                                  ? "Project mapping is not verified for this provider."
-                                  : "Project metadata is unavailable."}
-                            </span>
-                          </p>
-                        )}
+                    <dl class="entry-paths">
+                      <div class="entry-path-row">
+                        <dt>Conversation ID</dt>
+                        <dd>
+                          <code>{entry.conversationId}</code>
+                          <CopyButton
+                            value={entry.conversationId}
+                            label="conversation ID"
+                            copied={copiedPath === entry.conversationId}
+                            onCopy={copyPath}
+                          />
+                        </dd>
                       </div>
-                    </div>
+                      {entry.paths.map((path, index) => (
+                        <div class="entry-path-row" key={path}>
+                          <dt>{index === 0 ? (entry.paths.length > 1 ? "Storage paths" : "Storage path") : ""}</dt>
+                          <dd>
+                            <code>{path}</code>
+                            <CopyButton
+                              value={path}
+                              label={`path ${path}`}
+                              copied={copiedPath === path}
+                              onCopy={copyPath}
+                            />
+                          </dd>
+                        </div>
+                      ))}
+                      {entry.mapping !== "recorded" && (
+                        <div class="entry-path-row">
+                          <dt>Project</dt>
+                          <dd class="entry-note">
+                            {entry.mapping === "compressed"
+                              ? "Not read: the rollout is compressed."
+                              : entry.mapping === "providerUnverified"
+                                ? "Not recorded by this provider."
+                                : "Project metadata is unavailable."}
+                          </dd>
+                        </div>
+                      )}
+                    </dl>
                   </details>
                 </li>
               );
@@ -1566,136 +1959,995 @@ function ProjectDetail({
   );
 }
 
-function SourceEditor({
+function autoNotice(result: AutoReport) {
+  const parts: string[] = [];
+  if (result.deleted > 0)
+    parts.push(
+      `Automatic cleanup deleted ${result.deleted.toLocaleString()} ${result.deleted === 1 ? "conversation" : "conversations"} (${formatSize(String(result.bytes))}).`,
+      result.backups.some((backup) => backup.kind === "folder")
+        ? "A backup could not go to the Trash and stays in AgentTrim's data folder."
+        : "A backup is in the Trash.",
+    );
+  if (result.failed > 0)
+    parts.push(
+      `${result.failed.toLocaleString()} not deleted${result.firstFailure ? `: ${result.firstFailure}` : "."}`,
+    );
+  for (const skip of result.skipped)
+    parts.push(`Skipped ${providerNames[skip.provider]}: ${skip.reason}`);
+  return {
+    text: parts.join(" "),
+    error: result.failed > 0 || result.skipped.length > 0,
+  };
+}
+
+function cleanupNotice(result: CleanupReport) {
+  const parts = [
+    `Deleted ${result.deleted.toLocaleString()} ${result.deleted === 1 ? "conversation" : "conversations"} (${formatSize(result.bytes)}).`,
+  ];
+  if (result.backup?.kind === "trash")
+    parts.push(
+      `A backup is in the Trash as “${result.backup.name}”. Empty the Trash to free the space.`,
+    );
+  else if (result.backup?.kind === "folder")
+    parts.push(`The backup could not go to the Trash and is in ${result.backup.path}.`);
+  if (result.failed.length)
+    parts.push(
+      `${result.failed.length.toLocaleString()} not deleted: ${result.failed[0].reason}`,
+    );
+  return { text: parts.join(" "), error: result.failed.length > 0 };
+}
+
+/** How each provider's conversations are deleted, and how to undo it. */
+function CleanupHow({ provider }: { provider: Provider }) {
+  return (
+    <>
+      {provider === "codex" ? (
+        <li>
+          Codex deletes each conversation with its own delete command, so it
+          disappears from Codex too.
+        </li>
+      ) : provider === "claude" ? (
+        <li>
+          Each session's transcript, subagents, tool results, and file history
+          move to the Trash, so it no longer appears in{" "}
+          <code>claude --resume</code>. Sessions open in Claude Code are
+          skipped.
+        </li>
+      ) : (
+        <li>
+          Antigravity deletes each conversation with{" "}
+          <code>agy conversations clean</code>, so it disappears from
+          Antigravity too. Its <code>brain/</code> artifacts move to the Trash.
+        </li>
+      )}
+      <li>
+        {provider === "claude"
+          ? "To undo, put them back in the source folder."
+          : "A backup copy of the files goes to the Trash first. To undo, put them back in the source folder."}
+      </li>
+    </>
+  );
+}
+
+function CleanupDialog({
+  selection,
+  label,
+  onClose,
+  onDone,
+}: {
+  selection: CleanupSelection;
+  label: string;
+  onClose: () => void;
+  onDone: (report: CleanupReport) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [plan, setPlan] = useState<CleanupPlan | null>(null);
+  const [error, setError] = useState("");
+  const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    let live = true;
+    planCleanup(selection)
+      .then((next) => live && setPlan(next))
+      .catch((failure) => live && setError(String(failure)));
+    return () => {
+      live = false;
+    };
+  }, [selection]);
+
+  async function confirm() {
+    setRunning(true);
+    setError("");
+    try {
+      onDone(await runCleanup(selection));
+    } catch (failure) {
+      setError(String(failure));
+      setRunning(false);
+    }
+  }
+
+  const provider = providerNames[selection.provider];
+  const count = plan?.count ?? selection.conversationIds?.length ?? 0;
+  const noun = count === 1 ? "conversation" : "conversations";
+  return (
+    <dialog
+      ref={dialog}
+      class="sheet"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!running) onClose();
+      }}
+    >
+      <div class="sheet-icon" aria-hidden="true">
+        <Trash2 size={22} />
+      </div>
+      <h2 id={titleId}>
+        {plan
+          ? `Delete ${count.toLocaleString()} ${provider} ${noun}?`
+          : "Preparing cleanup…"}
+      </h2>
+      {plan && (
+        <>
+          <p>
+            {selection.conversationIds
+              ? `From ${label}. `
+              : `Every conversation in ${label}. `}
+            Frees about <strong>{formatSize(plan.bytes)}</strong> once you empty
+            the Trash.
+          </p>
+          <ul class="sheet-list">
+            <CleanupHow provider={selection.provider} />
+          </ul>
+        </>
+      )}
+      {plan?.blocker && (
+        <p class="sheet-alert" role="alert">
+          <CircleAlert size={13} aria-hidden="true" />
+          <span>{plan.blocker}</span>
+        </p>
+      )}
+      {error && (
+        <p class="sheet-alert" role="alert">
+          <CircleAlert size={13} aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      )}
+      <div class="sheet-actions">
+        <button
+          type="button"
+          class="tb-btn"
+          disabled={running}
+          onClick={onClose}
+          autoFocus
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="tb-btn destructive"
+          disabled={!plan || !!plan.blocker || running}
+          onClick={() => void confirm()}
+        >
+          {running ? (
+            <>
+              <span class="spinner" aria-hidden="true" /> Deleting…
+            </>
+          ) : (
+            "Delete"
+          )}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+const ageChoices = [7, 14, 30, 60, 90, 180, 365];
+const sizeChoices = [1, 2, 5, 10, 20, 50, 100];
+const ageLabel = (days: number) =>
+  days === 365 ? "1 year" : `${days} ${days === 1 ? "day" : "days"}`;
+const sizeLabel = (mib: number) =>
+  mib % 1024 === 0 ? `${mib / 1024} GiB` : `${mib} MiB`;
+const ageOptions: readonly SelectOption<string>[] = [
+  { value: "off", label: "Never" },
+  ...ageChoices.map((days) => ({ value: String(days), label: ageLabel(days) })),
+];
+const sizeOptions: readonly SelectOption<string>[] = [
+  { value: "off", label: "No limit" },
+  ...sizeChoices.map((gib) => ({
+    value: String(gib * 1024),
+    label: sizeLabel(gib * 1024),
+  })),
+];
+const isActive = (policy: Policy) =>
+  policy.maxAgeDays !== null || policy.maxMib !== null;
+
+/** What a rule does, in words: "not modified in 30 days, then the oldest until … 5 GiB". */
+function describeRule(
+  policy: Policy,
+  provider: Provider,
+  projectAges: boolean,
+) {
+  const parts: string[] = [];
+  if (policy.maxAgeDays !== null)
+    parts.push(
+      `not modified in ${ageLabel(policy.maxAgeDays)}${projectAges ? " or their project's own age" : ""}`,
+    );
+  else if (projectAges) parts.push("past their project's own age");
+  if (policy.maxMib !== null)
+    parts.push(
+      `${parts.length ? "then " : ""}the oldest until ${providerNames[provider]} uses at most ${sizeLabel(policy.maxMib)}`,
+    );
+  return parts.join(", ");
+}
+
+/** A project rule as a dropdown value: "rules", "keep", or "age:30". */
+const ruleValue = (rule: ProjectRule | null) =>
+  !rule ? "rules" : rule.kind === "keep" ? "keep" : `age:${rule.days}`;
+const parseRuleValue = (value: string): ProjectRule | null =>
+  value === "rules"
+    ? null
+    : value === "keep"
+      ? { kind: "keep" }
+      : { kind: "maxAge", days: Number(value.slice(4)) };
+const projectRuleOptions: readonly SelectOption<string>[] = [
+  { value: "rules", label: "Follow rules" },
+  { value: "keep", label: "Always keep" },
+  ...ageChoices.map((days) => ({
+    value: `age:${days}`,
+    label: `Delete after ${ageLabel(days)}`,
+  })),
+];
+
+/** Projects with their own rule, with a way to return each to its provider's rule. */
+function ProjectRulesRow({
+  rules,
+  groups,
+  onChange,
+}: {
+  rules: Record<string, ProjectRule>;
+  /** The last real scan's groups, to tell which projects it still found. */
+  groups: Group[] | null;
+  onChange: (project: string, rule: ProjectRule | null) => Promise<void>;
+}) {
+  const optionsId = useId();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const entries = Object.entries(rules).sort(([left], [right]) =>
+    left.localeCompare(right),
+  );
+  const found = new Map<string, Provider[]>();
+  for (const group of groups ?? []) {
+    if (group.project === null || !rules[group.project]) continue;
+    found.set(group.project, [
+      ...(found.get(group.project) ?? []),
+      group.provider,
+    ]);
+  }
+  const kept = entries.filter(([, rule]) => rule.kind === "keep").length;
+  const aged = entries.length - kept;
+  const parts = [
+    kept && `${kept.toLocaleString()} kept`,
+    aged && `${aged.toLocaleString()} with their own age`,
+  ].filter(Boolean);
+
+  async function change(project: string, rule: ProjectRule | null) {
+    setBusy(project);
+    setError("");
+    try {
+      await onChange(project, rule);
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <li class={`source-row${open ? " open" : ""}`}>
+      <div class="source-main">
+        <Pin size={18} class="automation-icon" aria-hidden="true" />
+        <div class="source-copy">
+          <strong>Project exceptions</strong>
+          <span class="rule-preview">
+            {entries.length
+              ? `${parts.join(", ")}.`
+              : "None. Open a project to keep it or give it its own age."}
+          </span>
+        </div>
+        {entries.length > 0 && (
+          <button
+            type="button"
+            class="disclosure-btn"
+            aria-expanded={open}
+            aria-controls={optionsId}
+            onClick={() => setOpen(!open)}
+          >
+            <span>Show</span>
+            <ChevronDown size={12} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {error && (
+        <p class="feedback-error rule-note" role="alert">
+          {error}
+        </p>
+      )}
+      {open && entries.length > 0 && (
+        <ul class="source-options project-rules" id={optionsId}>
+          {entries.map(([project, rule]) => {
+            const providers = found.get(project);
+            return (
+              <li key={project} class="project-rule-item">
+                <div class="project-rule-copy">
+                  <code class="path" title={project}>
+                    <bdi>{shortPath(project)}</bdi>
+                  </code>
+                  {providers ? (
+                    <span class="project-rule-providers">
+                      {providers.map((provider) => (
+                        <ProviderIcon
+                          key={provider}
+                          provider={provider}
+                          size={12}
+                        />
+                      ))}
+                    </span>
+                  ) : (
+                    groups && (
+                      <span class="project-rule-missing">
+                        Not in the last scan
+                      </span>
+                    )
+                  )}
+                </div>
+                <span class={`project-rule${busy === project ? " busy" : ""}`}>
+                  <Dropdown
+                    label={`Cleanup rules for ${shortPath(project)}`}
+                    value={ruleValue(rule)}
+                    options={projectRuleOptions}
+                    align="right"
+                    onChange={(value) =>
+                      void change(project, parseRuleValue(value))
+                    }
+                  />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** One provider's cleanup rule: an age limit, a size limit, and a live preview. */
+function RuleRow({
+  provider,
+  policy,
+  enabled,
+  projectAges,
+  rulesKey,
+  scanId,
+  onChange,
+  onReview,
+}: {
+  provider: Provider;
+  policy: Policy;
+  enabled: boolean;
+  /** Some project has its own age, which applies here even without a rule. */
+  projectAges: boolean;
+  /** Changes whenever a project rule does, so the preview refreshes. */
+  rulesKey: string;
+  /** The snapshot to preview against, or null before a real scan. */
+  scanId: number | null;
+  onChange: (policy: Policy) => Promise<void>;
+  onReview: () => void;
+}) {
+  const [plan, setPlan] = useState<RetentionPlan | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const key = JSON.stringify(policy) + rulesKey;
+  useEffect(() => {
+    setPlan(null);
+    setError("");
+    if (scanId === null || !enabled) return;
+    let live = true;
+    planRetention(scanId, provider)
+      .then((next) => live && setPlan(next))
+      .catch((failure) => live && setError(String(failure)));
+    return () => {
+      live = false;
+    };
+  }, [scanId, provider, key, enabled]);
+
+  async function change(next: Policy) {
+    setSaving(true);
+    setError("");
+    try {
+      await onChange(next);
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const active = isActive(policy);
+  const name = providerNames[provider];
+  let preview: string;
+  if (!enabled) preview = "Include this source in scans to use a rule.";
+  else if (!active && !projectAges)
+    preview = "Off. Conversations stay until you delete them.";
+  else if (scanId === null) preview = "Scan to preview what this rule deletes.";
+  else if (!plan) preview = "Checking…";
+  else if (!plan.count)
+    preview = active
+      ? "Nothing to delete now."
+      : "Off. Conversations stay until you delete them.";
+  else
+    preview = `${active ? "Would delete" : "Off, but projects with their own age would delete"} ${plan.count.toLocaleString()} ${plan.count === 1 ? "conversation" : "conversations"} (${formatSize(plan.bytes)}) from ${plan.projects.length.toLocaleString()} ${plan.projects.length === 1 ? "project" : "projects"}.`;
+  const ownAge = plan?.providerAgeDays ?? null;
+  return (
+    <li class="source-row rule-row">
+      <div class="source-main rule-main">
+        <ProviderIcon provider={provider} size={20} />
+        <div class="source-copy">
+          <strong>{name}</strong>
+        </div>
+        <div class="rule-controls">
+          <span class="rule-field">
+            <span aria-hidden="true">Delete after</span>
+            <Dropdown
+              label={`Delete ${name} conversations not modified in`}
+              value={policy.maxAgeDays === null ? "off" : String(policy.maxAgeDays)}
+              options={ageOptions}
+              align="right"
+              onChange={(value) =>
+                void change({
+                  ...policy,
+                  maxAgeDays: value === "off" ? null : Number(value),
+                })
+              }
+            />
+          </span>
+          <span class="rule-field">
+            <span aria-hidden="true">Size limit</span>
+            <Dropdown
+              label={`Size limit for ${name}`}
+              value={policy.maxMib === null ? "off" : String(policy.maxMib)}
+              options={sizeOptions}
+              align="right"
+              onChange={(value) =>
+                void change({
+                  ...policy,
+                  maxMib: value === "off" ? null : Number(value),
+                })
+              }
+            />
+          </span>
+        </div>
+      </div>
+      <div class="source-meta rule-meta">
+        <p class="rule-preview" aria-live="polite">
+          {saving ? "Saving…" : preview}
+          {plan && plan.overCap && policy.maxMib !== null && (
+            <> The conversations it keeps stay above the limit.</>
+          )}
+        </p>
+        {plan && plan.count > 0 && (
+          <button
+            type="button"
+            class="pill-btn"
+            disabled={saving}
+            onClick={onReview}
+          >
+            Review…
+          </button>
+        )}
+      </div>
+      {ownAge !== null && (
+        <p class="rule-note">
+          Claude Code itself deletes sessions after {ageLabel(ownAge)} (
+          <code>cleanupPeriodDays</code>)
+          {policy.maxAgeDays !== null && policy.maxAgeDays >= ownAge
+            ? ", so this age limit has no effect."
+            : "."}
+        </p>
+      )}
+      {error && (
+        <p class="feedback-error rule-note" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}
+
+const scheduleOptions: readonly SelectOption<Schedule>[] = [
+  { value: "off", label: "Only when I apply them" },
+  { value: "launch", label: "When AgentTrim opens" },
+  { value: "daily", label: "Daily while open" },
+];
+const spaceOptions: readonly SelectOption<string>[] = [
+  { value: "any", label: "Always" },
+  ...[10, 20, 50, 100].map((gib) => ({
+    value: String(gib),
+    label: `Below ${gib} GiB free`,
+  })),
+];
+
+/** When rules run without being applied by hand, and what the last run did. */
+function AutomationRow({
+  automation,
+  hasRules,
+  onChange,
+}: {
+  automation: Automation;
+  hasRules: boolean;
+  onChange: (schedule: Schedule, lowSpaceGib: number | null) => Promise<void>;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  async function change(schedule: Schedule, lowSpaceGib: number | null) {
+    setSaving(true);
+    setError("");
+    try {
+      await onChange(schedule, lowSpaceGib);
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+  const last = automation.lastResult;
+  let status: string;
+  if (automation.schedule === "off")
+    status = "Rules delete nothing until you review and apply one.";
+  else if (!hasRules) status = "Set a limit above for the schedule to do anything.";
+  else if (!automation.lastRun || !last) status = "Not run yet.";
+  else {
+    status = `Last run ${formatDate(automation.lastRun)}: ${
+      last.deleted
+        ? `deleted ${last.deleted.toLocaleString()} ${last.deleted === 1 ? "conversation" : "conversations"} (${formatSize(String(last.bytes))})`
+        : "nothing to delete"
+    }.`;
+    if (last.failed) status += ` ${last.failed.toLocaleString()} not deleted.`;
+    if (last.skipped.length)
+      status += ` Skipped ${last.skipped.map((skip) => providerNames[skip.provider]).join(", ")}.`;
+  }
+  return (
+    <li class="source-row rule-row automation-row">
+      <div class="source-main rule-main">
+        <RefreshCw size={18} class="automation-icon" aria-hidden="true" />
+        <div class="source-copy">
+          <strong>Run rules</strong>
+        </div>
+        <div class="rule-controls">
+          <Dropdown
+            label="When cleanup rules run"
+            value={automation.schedule}
+            options={scheduleOptions}
+            align="right"
+            onChange={(value) => void change(value, automation.lowSpaceGib)}
+          />
+          {automation.schedule !== "off" && (
+            <Dropdown
+              label="Only when free space is low"
+              value={
+                automation.lowSpaceGib === null
+                  ? "any"
+                  : String(automation.lowSpaceGib)
+              }
+              options={spaceOptions}
+              align="right"
+              onChange={(value) =>
+                void change(
+                  automation.schedule,
+                  value === "any" ? null : Number(value),
+                )
+              }
+            />
+          )}
+        </div>
+      </div>
+      <div class="source-meta rule-meta">
+        <p class="rule-preview" aria-live="polite">
+          {saving ? "Saving…" : status}
+        </p>
+      </div>
+      {error && (
+        <p class="feedback-error rule-note" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function RetentionDialog({
+  provider,
+  policy,
+  projectAges,
+  scanId,
+  onClose,
+  onDone,
+}: {
+  provider: Provider;
+  policy: Policy;
+  projectAges: boolean;
+  scanId: number;
+  onClose: () => void;
+  onDone: (report: CleanupReport) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const [plan, setPlan] = useState<RetentionPlan | null>(null);
+  const [error, setError] = useState("");
+  const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    let live = true;
+    planRetention(scanId, provider)
+      .then((next) => live && setPlan(next))
+      .catch((failure) => live && setError(String(failure)));
+    return () => {
+      live = false;
+    };
+  }, [scanId, provider]);
+
+  async function confirm() {
+    setRunning(true);
+    setError("");
+    try {
+      onDone(await runRetention(scanId, provider));
+    } catch (failure) {
+      setError(String(failure));
+      setRunning(false);
+    }
+  }
+
+  const name = providerNames[provider];
+  const count = plan?.count ?? 0;
+  const shown = plan?.projects.slice(0, 5) ?? [];
+  const more = (plan?.projects.length ?? 0) - shown.length;
+  return (
+    <dialog
+      ref={dialog}
+      class="sheet"
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!running) onClose();
+      }}
+    >
+      <div class="sheet-icon" aria-hidden="true">
+        <Trash2 size={22} />
+      </div>
+      <h2 id={titleId}>
+        {plan
+          ? `Delete ${count.toLocaleString()} ${name} ${count === 1 ? "conversation" : "conversations"}?`
+          : "Checking the rule…"}
+      </h2>
+      {plan && count > 0 && (
+        <>
+          <p>
+            Conversations {describeRule(policy, provider, projectAges)}. Frees
+            about{" "}
+            <strong>{formatSize(plan.bytes)}</strong> once you empty the
+            Trash.
+          </p>
+          <ul class="sheet-projects" aria-label="Affected projects">
+            {shown.map((item) => (
+              <li key={item.project ?? ""}>
+                <bdi class="sheet-project-name">
+                  {item.project ? shortPath(item.project) : "Unassigned"}
+                </bdi>
+                <span class="num">
+                  {item.count.toLocaleString()} · {formatSize(item.bytes)}
+                </span>
+              </li>
+            ))}
+            {more > 0 && (
+              <li class="sheet-projects-more">
+                and {more.toLocaleString()} more{" "}
+                {more === 1 ? "project" : "projects"}
+              </li>
+            )}
+          </ul>
+          <ul class="sheet-list">
+            <li>
+              Kept: projects you keep, the {KEEP_NEWEST} newest conversations
+              of each project, and anything changed in the last day.
+            </li>
+            <CleanupHow provider={provider} />
+          </ul>
+        </>
+      )}
+      {plan && count === 0 && <p>Nothing matches the rule now.</p>}
+      {plan?.blocker && (
+        <p class="sheet-alert" role="alert">
+          <CircleAlert size={13} aria-hidden="true" />
+          <span>{plan.blocker}</span>
+        </p>
+      )}
+      {error && (
+        <p class="sheet-alert" role="alert">
+          <CircleAlert size={13} aria-hidden="true" />
+          <span>{error}</span>
+        </p>
+      )}
+      <div class="sheet-actions">
+        <button
+          type="button"
+          class="tb-btn"
+          disabled={running}
+          onClick={onClose}
+          autoFocus
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="tb-btn destructive"
+          disabled={!plan || !count || !!plan.blocker || running}
+          onClick={() => void confirm()}
+        >
+          {running ? (
+            <>
+              <span class="spinner" aria-hidden="true" /> Deleting…
+            </>
+          ) : (
+            "Delete"
+          )}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+function CopyButton({
+  value,
+  label,
+  copied,
+  onCopy,
+}: {
+  value: string;
+  label: string;
+  copied: boolean;
+  onCopy: (value: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      class="copy-btn"
+      aria-label={copied ? "Copied" : `Copy ${label}`}
+      title={copied ? "Copied" : "Copy"}
+      onClick={() => onCopy(value)}
+    >
+      {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+    </button>
+  );
+}
+
+function SourceStatus({
+  enabled,
+  coverage,
+}: {
+  enabled: boolean;
+  coverage: Coverage | undefined;
+}) {
+  if (!enabled)
+    return <p class="source-status">Not included in scans.</p>;
+  if (desktop && !canScan)
+    return (
+      <p class="source-status">
+        Scanning runs on macOS, Windows, and Linux.
+      </p>
+    );
+  if (!coverage)
+    return <p class="source-status">Not scanned yet.</p>;
+  const problems = Object.entries(coverage.issues).filter(
+    ([key]) => key in issues,
+  );
+  // A healthy source needs no caption; only exceptions are called out.
+  if (coverage.recognized && !problems.length) return null;
+  return (
+    <div class="source-status warning">
+      <CircleAlert size={12} aria-hidden="true" />
+      <div>
+        <span>
+          {coverage.recognized
+            ? "Last scan was incomplete:"
+            : "Last scan could not read this source:"}
+        </span>
+        <ul>
+          {problems.map(([key, count]) => (
+            <li key={key}>
+              {issues[key]}
+              {count > 1 ? ` (${count})` : ""}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+const exclusionExamples: Record<Provider, string> = {
+  codex: "sessions/2025",
+  antigravity: "brain/<conversation-id>",
+  claude: "projects/<folder>",
+};
+
+/** One provider in the Storage locations list. The switch and folder picker apply at once,
+ * as in macOS System Settings; exclusions are typed, so they apply with Save. */
+function SourceRow({
   source,
+  coverage,
+  scopeRevision,
+  hasSnapshot,
   onSave,
 }: {
   source: Source;
+  coverage: Coverage | undefined;
+  scopeRevision: number;
+  hasSnapshot: boolean;
   onSave: (settings: Settings) => void;
 }) {
+  const optionsId = useId();
   const savedExclusions = source.exclusions.join("\n");
-  const [candidate, setCandidate] = useState<{
-    path: string;
-    id: number;
-  } | null>(null);
-  const [enabled, setEnabled] = useState(source.enabled);
-  const [exclusions, setExclusions] = useState(source.exclusions.join("\n"));
+  const [open, setOpen] = useState(false);
+  const [exclusions, setExclusions] = useState(savedExclusions);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{
     text: string;
     error: boolean;
   } | null>(null);
-  useEffect(() => {
-    setEnabled(source.enabled);
-    setExclusions(savedExclusions);
-  }, [source.enabled, savedExclusions]);
+  useEffect(() => setExclusions(savedExclusions), [savedExclusions]);
+  const dirty = exclusions.trim() !== savedExclusions;
+  const name = providerNames[source.provider];
+
+  async function save(change: {
+    candidateId?: number;
+    enabled?: boolean;
+    exclusions?: string;
+  }) {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const next = await saveSettings(
+        {
+          provider: source.provider,
+          candidateId: change.candidateId,
+          enabled: change.enabled ?? source.enabled,
+          exclusions: (change.exclusions ?? savedExclusions)
+            .split("\n")
+            .map((path) => path.trim())
+            .filter(Boolean),
+        },
+        null,
+      );
+      onSave(next);
+      if (hasSnapshot && next.scopeRevision !== scopeRevision)
+        setFeedback({ text: "Scan again to refresh results.", error: false });
+    } catch (error) {
+      setFeedback({ text: String(error), error: true });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function choose() {
     setBusy(true);
     try {
       const picked = await pickSource(source.provider);
-      if (picked) setCandidate(picked);
-    } catch (error) {
-      setFeedback({ text: String(error), error: true });
-    } finally {
       setBusy(false);
-    }
-  }
-
-  async function save() {
-    setBusy(true);
-    try {
-      onSave(
-        await saveSettings(
-          {
-            provider: source.provider,
-            candidateId: candidate?.id,
-            enabled,
-            exclusions: exclusions
-              .split("\n")
-              .map((path) => path.trim())
-              .filter(Boolean),
-          },
-          null,
-        ),
-      );
-      setCandidate(null);
-      setFeedback({ text: "Saved.", error: false });
+      if (picked) await save({ candidateId: picked.id });
     } catch (error) {
       setFeedback({ text: String(error), error: true });
-    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <div class="settings-card source-editor">
-      <div class="setting-row">
-        <div class="setting-copy">
-          <h3>
-            <ProviderIcon provider={source.provider} size={17} />
-            <span>{providerNames[source.provider]}</span>
-          </h3>
-          <code class="path">{candidate?.path ?? source.root}</code>
+    <li class={`source-row${open ? " open" : ""}`}>
+      <div class="source-main">
+        <ProviderIcon provider={source.provider} size={20} />
+        <div class="source-copy">
+          <strong>{name}</strong>
+          <code class="path" title={source.root}>
+            {shortPath(source.root)}
+          </code>
         </div>
         <button
-          class="pill-btn"
-          disabled={!desktop || busy}
-          onClick={() => void choose()}
+          type="button"
+          class="disclosure-btn"
+          aria-expanded={open}
+          aria-controls={optionsId}
+          onClick={() => setOpen(!open)}
         >
-          <FolderOpen size={13} aria-hidden="true" />
-          <span>Change folder</span>
+          <span>Options</span>
+          <ChevronDown size={12} aria-hidden="true" />
         </button>
-      </div>
-      <label class="setting-row">
-        <span class="setting-copy">
-          <strong>Include in scan</strong>
-          <span class="muted-caption">
-            Scan this storage directory during local inspections.
-          </span>
-        </span>
         <input
           type="checkbox"
           class="switch"
-          checked={enabled}
+          aria-label={`Include ${name} in scans`}
+          checked={source.enabled}
           disabled={!desktop || busy}
-          onChange={(event) => setEnabled(event.currentTarget.checked)}
+          onChange={(event) =>
+            void save({ enabled: event.currentTarget.checked })
+          }
         />
-      </label>
-      <div class="setting-row setting-row-stack">
-        <label class="exclusions">
-          <strong>Relative exclusions</strong>
-          <small>One path relative to the source folder per line.</small>
-          <textarea
-            placeholder={
-              source.provider === "codex" ? "archived_sessions" : "brain/example"
-            }
-            rows={2}
-            disabled={!desktop || busy}
-            value={exclusions}
-            onInput={(event) => setExclusions(event.currentTarget.value)}
-          />
-        </label>
       </div>
-      <div class="source-footer">
-        <div class="source-feedback">
-          {feedback && (
-            <span
-              class={feedback.error ? "feedback-error" : "feedback-ok"}
-              role={feedback.error ? "alert" : "status"}
+      <div class="source-meta">
+        <SourceStatus enabled={source.enabled} coverage={coverage} />
+        {feedback && (
+          <p
+            class={feedback.error ? "feedback-error" : "feedback-ok"}
+            role={feedback.error ? "alert" : "status"}
+          >
+            {feedback.text}
+          </p>
+        )}
+      </div>
+      {open && (
+        <div class="source-options" id={optionsId}>
+          <span class="option-label">Folder</span>
+          <div class="option-value">
+            <code class="path" title={source.root}>
+              <bdi>{source.root}</bdi>
+            </code>
+            <button
+              type="button"
+              class="pill-btn"
+              disabled={!desktop || busy}
+              onClick={() => void choose()}
             >
-              {feedback.text}
-            </span>
-          )}
+              <FolderOpen size={13} aria-hidden="true" />
+              <span>Change…</span>
+            </button>
+          </div>
+          <label class="option-label" for={`${optionsId}-exclusions`}>
+            Exclusions
+          </label>
+          <div class="option-value option-stack">
+            <textarea
+              id={`${optionsId}-exclusions`}
+              rows={2}
+              placeholder={exclusionExamples[source.provider]}
+              disabled={!desktop || busy}
+              value={exclusions}
+              onInput={(event) => setExclusions(event.currentTarget.value)}
+            />
+            {dirty && (
+              <div class="option-actions">
+                <button
+                  type="button"
+                  class="pill-btn"
+                  disabled={busy}
+                  onClick={() => setExclusions(savedExclusions)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  class="pill-btn primary"
+                  disabled={!desktop || busy}
+                  onClick={() => void save({ exclusions })}
+                >
+                  Save
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-        <button
-          class="pill-btn"
-          disabled={!desktop || busy}
-          onClick={() => void save()}
-        >
-          Save source
-        </button>
-      </div>
-    </div>
+      )}
+    </li>
   );
 }

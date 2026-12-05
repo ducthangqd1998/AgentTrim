@@ -7,6 +7,14 @@ fn main() {
         "cancel_scan",
         "get_snapshot",
         "list_entries",
+        "plan_cleanup",
+        "run_cleanup",
+        "plan_retention",
+        "run_retention",
+        "save_retention",
+        "save_project_rule",
+        "save_automation",
+        "run_auto_cleanup",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
         .expect("Tauri build configuration must be valid");

@@ -11,6 +11,7 @@
     BlinkMacSystemFont,
     "SF Pro Text",
     "SF Pro Display",
+    "Segoe UI Variable Text",
     "Segoe UI",
     system-ui,
     sans-serif;
@@ -18,22 +19,22 @@
   font-synthesis: none;
   color-scheme: light;
 
-  /* Light System Surfaces */
+  /* Light surfaces: cool slate neutrals from DESIGN.md, tinted toward the violet accent */
   --surface: #ffffff;
-  --canvas-muted: #f5f5f7;
-  --chrome: #ebecef;
-  --chrome-glass: rgb(235 236 239 / 92%);
-  --toolbar: #f6f6f7;
-  --toolbar-glass: rgb(246 246 247 / 94%);
-  --subtle: #f5f5f7;
-  --zebra: #f9f9fb;
-  --hover: rgb(0 0 0 / 5%);
-  --nav-active: rgb(0 0 0 / 9%);
-  --track: rgb(0 0 0 / 8%);
-  --line: rgb(0 0 0 / 10%);
-  --line-strong: rgb(0 0 0 / 16%);
+  --canvas-muted: #f2f4f9;
+  --chrome: #eceff6;
+  --chrome-glass: rgb(236 239 246 / 90%);
+  --toolbar: #f7f8fc;
+  --toolbar-glass: rgb(247 248 252 / 92%);
+  --subtle: #f4f6fa;
+  --zebra: #fafbfd;
+  --hover: rgb(36 44 74 / 5%);
+  --nav-active: rgb(98 69 203 / 11%);
+  --track: rgb(36 44 74 / 8%);
+  --line: rgb(36 44 74 / 11%);
+  --line-strong: rgb(36 44 74 / 17%);
   --control-bg: #ffffff;
-  --control-border: rgb(0 0 0 / 18%);
+  --control-border: rgb(36 44 74 / 20%);
   --control-shadow:
     0 0.5px 1px rgb(0 0 0 / 12%),
     0 0 0 0.5px rgb(0 0 0 / 8%);
@@ -44,28 +45,34 @@
     0 0 0 0.5px rgb(0 0 0 / 12%);
 
   /* Light Text & Accent */
-  --ink: #1d1d1f;
-  --secondary: #58585e;
-  --accent: #007aff;
-  --accent-text: #0066d6;
-  --accent-top: #1c8cff;
+  --ink: #171c2b;
+  --secondary: #505d74;
+  /* AgentTrim violet (DESIGN.md primary), distinct from the OS accent and from data series. */
+  --accent: #6245cb;
+  --accent-text: #5639bd;
+  --accent-top: #7056d6;
   --on-accent: #ffffff;
-  --accent-soft: rgb(0 122 255 / 12%);
-  --badge-neutral: #6e6e73;
+  --accent-soft: rgb(98 69 203 / 12%);
+  --badge-neutral: #68768c;
 
   /* Data Series Palette */
   --codex: #007aff;
   --antigravity: #10948c;
+  --claude: #c8641e;
   --series-0: #007aff;
   --series-1: #10948c;
   --series-2: #e68200;
   --series-3: #e0244a;
   --series-4: #8944ab;
-  --series-5: #636366;
+  --series-5: #8b95a8;
 
   --warning: #8a4600;
   --warning-bg: #fff6e6;
   --warning-line: #e5b869;
+
+  /* Destructive actions: filled buttons keep white text above 4.5:1 in both modes. */
+  --danger: #c4161c;
+  --danger-fill: #d13438;
 
   --radius-xs: 5px;
   --radius-sm: 6px;
@@ -91,21 +98,21 @@
   -webkit-font-smoothing: antialiased;
 
   /* Dark System Surfaces */
-  --surface: #1e1e1e;
-  --canvas-muted: #18181a;
-  --chrome: #262628;
-  --chrome-glass: rgb(38 38 40 / 92%);
-  --toolbar: #2a2a2c;
-  --toolbar-glass: rgb(42 42 44 / 94%);
-  --subtle: #252527;
-  --zebra: #222224;
-  --hover: rgb(255 255 255 / 7%);
-  --nav-active: rgb(255 255 255 / 13%);
-  --track: rgb(255 255 255 / 11%);
-  --line: rgb(255 255 255 / 10%);
-  --line-strong: rgb(255 255 255 / 18%);
-  --control-bg: #3a3a3d;
-  --control-border: rgb(255 255 255 / 14%);
+  --surface: #1b202a;
+  --canvas-muted: #151922;
+  --chrome: #202632;
+  --chrome-glass: rgb(32 38 50 / 90%);
+  --toolbar: #232a37;
+  --toolbar-glass: rgb(35 42 55 / 92%);
+  --subtle: #222836;
+  --zebra: #1e2430;
+  --hover: rgb(200 210 255 / 7%);
+  --nav-active: rgb(168 148 255 / 18%);
+  --track: rgb(200 210 255 / 11%);
+  --line: rgb(200 210 255 / 10%);
+  --line-strong: rgb(200 210 255 / 17%);
+  --control-bg: #2a3140;
+  --control-border: rgb(200 210 255 / 15%);
   --control-shadow:
     0 1px 2px rgb(0 0 0 / 45%),
     0 0 0 0.5px rgb(0 0 0 / 50%);
@@ -115,27 +122,30 @@
     0 2px 8px rgb(0 0 0 / 40%),
     0 0 0 0.5px rgb(255 255 255 / 14%);
 
-  --ink: #f2f2f5;
-  --secondary: #b6b6be;
-  --accent: #0a84ff;
-  --accent-text: #4da3ff;
-  --accent-top: #2693ff;
-  --on-accent: #ffffff;
-  --accent-soft: rgb(10 132 255 / 20%);
-  --badge-neutral: #636366;
+  --ink: #edf0f7;
+  --secondary: #b0b9cc;
+  --accent: #a894ff;
+  --accent-text: #bcadff;
+  --accent-top: #b6a5ff;
+  --on-accent: #15102b;
+  --accent-soft: rgb(168 148 255 / 20%);
+  --badge-neutral: #56627a;
 
   --codex: #4da3ff;
   --antigravity: #30d5c8;
+  --claude: #f28c4b;
   --series-0: #4da3ff;
   --series-1: #30d5c8;
   --series-2: #ff9f0a;
   --series-3: #ff4569;
   --series-4: #bf5af2;
-  --series-5: #98989d;
+  --series-5: #8f9ab0;
 
   --warning: #ffd080;
   --warning-bg: #352714;
   --warning-line: #8f6022;
+
+  --danger: #ff8a80;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -143,21 +153,21 @@
     color-scheme: dark;
     -webkit-font-smoothing: antialiased;
 
-    --surface: #1e1e1e;
-    --canvas-muted: #18181a;
-    --chrome: #262628;
-    --chrome-glass: rgb(38 38 40 / 92%);
-    --toolbar: #2a2a2c;
-    --toolbar-glass: rgb(42 42 44 / 94%);
-    --subtle: #252527;
-    --zebra: #222224;
-    --hover: rgb(255 255 255 / 7%);
-    --nav-active: rgb(255 255 255 / 13%);
-    --track: rgb(255 255 255 / 11%);
-    --line: rgb(255 255 255 / 10%);
-    --line-strong: rgb(255 255 255 / 18%);
-    --control-bg: #3a3a3d;
-    --control-border: rgb(255 255 255 / 14%);
+    --surface: #1b202a;
+    --canvas-muted: #151922;
+    --chrome: #202632;
+    --chrome-glass: rgb(32 38 50 / 90%);
+    --toolbar: #232a37;
+    --toolbar-glass: rgb(35 42 55 / 92%);
+    --subtle: #222836;
+    --zebra: #1e2430;
+    --hover: rgb(200 210 255 / 7%);
+    --nav-active: rgb(168 148 255 / 18%);
+    --track: rgb(200 210 255 / 11%);
+    --line: rgb(200 210 255 / 10%);
+    --line-strong: rgb(200 210 255 / 17%);
+    --control-bg: #2a3140;
+    --control-border: rgb(200 210 255 / 15%);
     --control-shadow:
       0 1px 2px rgb(0 0 0 / 45%),
       0 0 0 0.5px rgb(0 0 0 / 50%);
@@ -167,27 +177,30 @@
       0 2px 8px rgb(0 0 0 / 40%),
       0 0 0 0.5px rgb(255 255 255 / 14%);
 
-    --ink: #f2f2f5;
-    --secondary: #b6b6be;
-    --accent: #0a84ff;
-    --accent-text: #4da3ff;
-    --accent-top: #2693ff;
-    --on-accent: #ffffff;
-    --accent-soft: rgb(10 132 255 / 20%);
-    --badge-neutral: #636366;
+    --ink: #edf0f7;
+    --secondary: #b0b9cc;
+    --accent: #a894ff;
+    --accent-text: #bcadff;
+    --accent-top: #b6a5ff;
+    --on-accent: #15102b;
+    --accent-soft: rgb(168 148 255 / 20%);
+    --badge-neutral: #56627a;
 
     --codex: #4da3ff;
     --antigravity: #30d5c8;
+    --claude: #f28c4b;
     --series-0: #4da3ff;
     --series-1: #30d5c8;
     --series-2: #ff9f0a;
     --series-3: #ff4569;
     --series-4: #bf5af2;
-    --series-5: #98989d;
+    --series-5: #8f9ab0;
 
     --warning: #ffd080;
     --warning-bg: #352714;
     --warning-line: #8f6022;
+
+    --danger: #ff8a80;
   }
 }
 
@@ -289,20 +302,28 @@ code {
 .tb-btn:active {
   filter: brightness(0.92);
 }
-.tb-btn.primary {
+.tb-btn.primary,
+.pill-btn.primary {
   border: 0.5px solid rgb(0 0 0 / 12%);
   background: linear-gradient(180deg, var(--accent-top) 0%, var(--accent) 100%);
   color: var(--on-accent);
   font-weight: 500;
   box-shadow:
     inset 0 0.5px 0 rgb(255 255 255 / 28%),
-    0 0.5px 1.5px rgb(0 122 255 / 35%);
+    0 0.5px 1.5px rgb(98 69 203 / 35%);
 }
-.tb-btn.primary:hover {
+.tb-btn.primary:hover,
+.pill-btn.primary:hover {
   filter: brightness(1.04);
 }
-.tb-btn.primary:active {
+.tb-btn.primary:active,
+.pill-btn.primary:active {
   filter: brightness(0.92);
+}
+.tb-btn.destructive {
+  border: 0.5px solid rgb(0 0 0 / 12%);
+  background: var(--danger-fill);
+  color: #fff;
 }
 
 /* Pop-up Button & Menu Popover */

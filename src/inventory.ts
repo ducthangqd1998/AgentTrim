@@ -1,6 +1,6 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 
-export type Provider = "codex" | "antigravity";
+export type Provider = "codex" | "antigravity" | "claude";
 export type Theme = "system" | "light" | "dark";
 export type Appearance = { theme: Theme; transparency: boolean };
 export type Source = {
@@ -9,9 +9,34 @@ export type Source = {
   enabled: boolean;
   exclusions: string[];
 };
+/** A provider's cleanup rule. Both limits unset means no rule. */
+export type Policy = {
+  maxAgeDays: number | null;
+  maxMib: number | null;
+  /** Project paths the rule never touches. */
+  pinned: string[];
+};
+export const emptyPolicy: Policy = { maxAgeDays: null, maxMib: null, pinned: [] };
+export type Schedule = "off" | "launch" | "daily";
+export type AutoSummary = {
+  deleted: number;
+  bytes: number;
+  failed: number;
+  skipped: { provider: Provider; reason: string }[];
+};
+/** When rules run without being applied by hand. */
+export type Automation = {
+  schedule: Schedule;
+  lowSpaceGib: number | null;
+  /** Seconds since the epoch. */
+  lastRun: number | null;
+  lastResult: AutoSummary | null;
+};
 export type Settings = {
   sources: Source[];
   appearance: Appearance;
+  retention: Partial<Record<Provider, Policy>>;
+  automation: Automation;
   scopeRevision: number;
   readWarning: boolean;
 };
@@ -66,6 +91,31 @@ export type Progress =
     };
 
 export const desktop = isTauri();
+
+export type Platform = "macos" | "windows" | "linux" | "other";
+
+/** The WebView's OS: WKWebView, WebView2, and WebKitGTK all report it in the user agent. */
+export const platform: Platform = (() => {
+  const ua = navigator.userAgent;
+  if (/Macintosh|Mac OS X/.test(ua)) return "macos";
+  if (/Windows/.test(ua)) return "windows";
+  if (/Linux|X11/.test(ua) && !/Android/.test(ua)) return "linux";
+  return "other";
+})();
+
+export const platformNames: Record<Platform, string> = {
+  macos: "macOS",
+  windows: "Windows",
+  linux: "Linux",
+  other: "this OS",
+};
+
+/** The scanner confines reads on macOS, Windows, and Linux; other systems report unsupportedPlatform. */
+export const canScan = desktop && platform !== "other";
+
+/** The shortcut modifier for this OS: Command on macOS, Control elsewhere. */
+export const modKey = platform === "macos" ? "⌘" : "Ctrl+";
+export const modAria = platform === "macos" ? "Meta" : "Control";
 export const defaults: Settings = {
   sources: [
     { provider: "codex", root: "~/.codex", enabled: true, exclusions: [] },
@@ -75,16 +125,21 @@ export const defaults: Settings = {
       enabled: true,
       exclusions: [],
     },
+    { provider: "claude", root: "~/.claude", enabled: true, exclusions: [] },
   ],
   appearance: { theme: "system", transparency: true },
   scopeRevision: 0,
+  retention: {},
+  automation: { schedule: "off", lowSpaceGib: null, lastRun: null, lastResult: null },
   readWarning: false,
 };
 
 export const providerNames: Record<Provider, string> = {
   codex: "Codex",
   antigravity: "Antigravity App",
+  claude: "Claude Code",
 };
+export const providers = Object.keys(providerNames) as Provider[];
 export const getSettings = () => invoke<Settings>("get_settings");
 export const getSnapshot = () => invoke<Snapshot | null>("get_snapshot");
 export const pickSource = (provider: Provider) =>
@@ -111,6 +166,31 @@ export const listEntries = (
     },
   });
 
+/** One project group of a snapshot, optionally narrowed to some conversations. */
+export type CleanupSelection = {
+  scanId: number;
+  provider: Provider;
+  project: string | null;
+  conversationIds: string[] | null;
+};
+export type CleanupPlan = {
+  provider: Provider;
+  count: number;
+  bytes: string;
+  tool: string | null;
+  blocker: string | null;
+};
+export type CleanupReport = {
+  deleted: number;
+  bytes: string;
+  failed: { conversationId: string; reason: string }[];
+  backup: { kind: "trash"; name: string } | { kind: "folder"; path: string } | null;
+};
+export const planCleanup = (selection: CleanupSelection) =>
+  invoke<CleanupPlan>("plan_cleanup", { selection });
+export const runCleanup = (selection: CleanupSelection) =>
+  invoke<CleanupReport>("run_cleanup", { selection });
+
 export function startScan(onMessage: (message: Progress) => void) {
   const onProgress = new Channel<Progress>();
   onProgress.onmessage = onMessage;
@@ -131,18 +211,59 @@ export function formatSize(value: string | bigint) {
   return `${new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format(amount)} ${unit}`;
 }
 
+const dayFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+const timeFormat = new Intl.DateTimeFormat("en", { timeStyle: "short" });
+const relativeDay = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+/** Dates as Finder shows them: "Today at 3:16 AM", "Yesterday at …", or "Nov 15, 2026 at …". */
 export function formatDate(timestamp: number | null) {
   if (timestamp === null) return "Unknown";
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(timestamp * 1000);
+  const date = new Date(timestamp * 1000);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const day = new Date(date);
+  day.setHours(0, 0, 0, 0);
+  const days = Math.round((day.getTime() - today.getTime()) / 86_400_000);
+  const name =
+    days === 0 || days === -1
+      ? relativeDay.format(days, "day").replace(/^./, (c) => c.toUpperCase())
+      : dayFormat.format(date);
+  return `${name} at ${timeFormat.format(date)}`;
 }
 
 export function groupName(project: string | null) {
   return (
     project?.split(/[\\/]/).filter(Boolean).at(-1) ?? project ?? "Unassigned"
   );
+}
+
+/** Abbreviates the user's home folder to "~", as Finder and shells do. */
+export function shortPath(path: string) {
+  return path.replace(
+    /^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/,
+    "~",
+  );
+}
+
+export type Labeler = (group: Group) => string;
+
+/**
+ * Display names that stay unambiguous within one snapshot: unassigned groups name their
+ * provider, and projects that share a final folder name gain their parent folder.
+ */
+export function groupLabels(groups: Group[]): Labeler {
+  const paths = new Map<string, Set<string>>();
+  for (const { project } of groups) {
+    if (!project) continue;
+    const name = groupName(project);
+    paths.set(name, (paths.get(name) ?? new Set()).add(project));
+  }
+  return ({ provider, project }) => {
+    if (!project) return `Unassigned (${providerNames[provider]})`;
+    const name = groupName(project);
+    if ((paths.get(name)?.size ?? 0) < 2) return name;
+    return project.split(/[\\/]/).filter(Boolean).slice(-2).join("/");
+  };
 }
 
 export function compareGroups(left: Group, right: Group, sort: Sort) {
@@ -165,14 +286,15 @@ const sampleRows: [Provider, string | null, number, number][] = [
   ["codex", "/work/atlas", 640, 12],
   ["antigravity", null, 384, 9],
   ["codex", "/work/station", 192, 4],
+  ["claude", "/work/atlas", 256, 7],
   ["codex", "/work/field-notes", 64, 1],
 ];
 export const sample: Snapshot = {
   scanId: -1,
   scopeRevision: -1,
   finishedAt: sampleTime,
-  bytes: "1342177280",
-  count: 26,
+  bytes: "1610612736",
+  count: 33,
   partial: false,
   sources: [],
   groups: sampleRows.map(([provider, project, mib, count], index) => ({
@@ -199,10 +321,42 @@ export function samplePage(group: Group): Page {
       paths: [
         group.provider === "antigravity"
           ? `brain/demo-${index + 1}/`
-          : `sessions/demo-${index + 1}.jsonl`,
+          : group.provider === "claude"
+            ? `projects/-work-atlas/demo-${index + 1}.jsonl`
+            : `sessions/demo-${index + 1}.jsonl`,
       ],
       archived: group.provider === "codex" ? index % 3 === 2 : null,
       mapping: group.project ? "recorded" : "providerUnverified",
     })),
   };
 }
+
+/** Conversations a provider's rule would delete now. */
+export type RetentionPlan = {
+  provider: Provider;
+  count: number;
+  bytes: string;
+  projects: { project: string | null; count: number; bytes: string }[];
+  /** The safeguards keep the provider above its size limit. */
+  overCap: boolean;
+  blocker: string | null;
+  /** The provider's own automatic deletion age, if it has one. */
+  providerAgeDays: number | null;
+};
+/** Never selected by a rule: the newest of each project, and the last day's work. */
+export const KEEP_NEWEST = 3;
+export const saveRetention = (provider: Provider, policy: Policy) =>
+  invoke<Settings>("save_retention", { provider, policy });
+export const planRetention = (scanId: number, provider: Provider) =>
+  invoke<RetentionPlan>("plan_retention", { scanId, provider });
+export const runRetention = (scanId: number, provider: Provider) =>
+  invoke<CleanupReport>("run_retention", { scanId, provider });
+export type AutoReport = AutoSummary & {
+  at: number;
+  firstFailure: string | null;
+  backups: NonNullable<CleanupReport["backup"]>[];
+};
+export const saveAutomation = (schedule: Schedule, lowSpaceGib: number | null) =>
+  invoke<Settings>("save_automation", { schedule, lowSpaceGib });
+/** Runs the rules if a scheduled run is due; null when nothing ran. */
+export const runAutoCleanup = () => invoke<AutoReport | null>("run_auto_cleanup");

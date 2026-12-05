@@ -357,21 +357,6 @@
   background: var(--hover);
   color: var(--ink);
 }
-.breadcrumb-sep {
-  color: var(--secondary);
-  opacity: 0.65;
-}
-.breadcrumb-current {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-  color: var(--ink);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .badge {
   font-size: 0.75rem;
   font-weight: 500;
@@ -858,9 +843,15 @@
   gap: 4px;
 }
 .detail-head h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-size: 1.25rem;
   font-weight: 600;
   letter-spacing: -0.02em;
+}
+.detail-head h1 > span:first-child {
+  display: inline-flex;
 }
 .detail-sub {
   min-width: 0;
@@ -1372,22 +1363,8 @@
   color: var(--secondary);
   margin-inline: 1px;
 }
-/* A project's own cleanup rule: a compact pill beside its path. */
 .project-rule {
   display: inline-flex;
-  margin-left: 6px;
-}
-.project-rule .dropdown-trigger {
-  min-height: 0;
-  padding: 1px 6px 1px 8px;
-  border-radius: 99px;
-  font-size: 0.6875rem;
-  color: var(--secondary);
-}
-.project-rule.custom .dropdown-trigger {
-  border-color: transparent;
-  background: var(--accent-soft);
-  color: var(--accent-text);
 }
 .project-rule.busy {
   opacity: 0.6;
@@ -1400,11 +1377,6 @@
   gap: 6px;
   padding-left: 0;
   list-style: none;
-}
-.project-rule-scope {
-  margin-left: 6px;
-  font-size: 0.6875rem;
-  color: var(--secondary);
 }
 .project-rule-item {
   display: flex;

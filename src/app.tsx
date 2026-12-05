@@ -793,15 +793,6 @@ export function App() {
                   <ArrowLeft size={13} aria-hidden="true" />
                   <span>Overview</span>
                 </button>
-                <ChevronRight
-                  size={13}
-                  class="breadcrumb-sep"
-                  aria-hidden="true"
-                />
-                <span class="breadcrumb-current">
-                  <ProviderIcon provider={group.provider} size={14} />
-                  <span>{label(group)}</span>
-                </span>
               </nav>
             ) : (
               <span class="toolbar-title" {...dragRegion}>
@@ -1595,12 +1586,13 @@ function ProjectDetail({
       <div class="detail-head">
         <div class="detail-identity">
           <h1 ref={heading} tabIndex={-1}>
+            <span title={providerNames[group.provider]}>
+              <ProviderIcon provider={group.provider} size={18} />
+            </span>
+            <span class="sr-only">{providerNames[group.provider]}: </span>
             {label}
           </h1>
           <div class="detail-sub">
-            <ProviderIcon provider={group.provider} size={13} />
-            <span>{providerNames[group.provider]}</span>
-            <span aria-hidden="true">·</span>
             {group.project ? (
               <span class="detail-path" title={group.project}>
                 <bdi>{shortPath(group.project)}</bdi>
@@ -1608,35 +1600,17 @@ function ProjectDetail({
             ) : (
               <span class="detail-path-empty">Project path unavailable</span>
             )}
-            {onRuleChange && (
-              <span
-                class={`project-rule${rule ? " custom" : ""}`}
-                title="Cleanup rules for this project, under every provider"
-              >
-                <Dropdown
-                  label="Cleanup rules for this project"
-                  value={ruleValue(rule)}
-                  options={projectRuleOptions}
-                  onChange={(value) =>
-                    void onRuleChange(parseRuleValue(value)).catch((failure) =>
-                      setError(String(failure)),
-                    )
-                  }
-                />
-              </span>
-            )}
             {onRuleChange && rule && elsewhere.length > 0 && (
-              <span class="project-rule-scope">
-                Also applies to {elsewhere.join(" and ")}
-              </span>
+              <>
+                <span aria-hidden="true">·</span>
+                <span>Its cleanup rule also covers {elsewhere.join(" and ")}</span>
+              </>
             )}
           </div>
         </div>
         <div class="detail-total">
           <div class="summary-value">{formatSize(group.bytes)}</div>
           <div class="summary-caption">
-            {group.count.toLocaleString()}{" "}
-            {group.count === 1 ? "conversation" : "conversations"} ·{" "}
             {percent(
               BigInt(report.bytes) === 0n
                 ? 0
@@ -1650,11 +1624,27 @@ function ProjectDetail({
       <div class="detail-list-bar">
         <h2>Conversations</h2>
         <div class="detail-list-controls">
-          {page && (
-            <span class="section-meta">
-              {page.entries.length > 0
-                ? `${offset + 1}–${offset + page.entries.length} of ${page.total.toLocaleString()}`
-                : "No conversations"}
+          <span class="section-meta">
+            {group.count.toLocaleString()}{" "}
+            {group.count === 1 ? "conversation" : "conversations"}
+          </span>
+          {onRuleChange && (
+            <span
+              class="rule-field"
+              title="Cleanup rules for this project, under every provider"
+            >
+              <span aria-hidden="true">Cleanup</span>
+              <Dropdown
+                label="Cleanup rules for this project"
+                value={ruleValue(rule)}
+                options={projectRuleOptions}
+                align="right"
+                onChange={(value) =>
+                  void onRuleChange(parseRuleValue(value)).catch((failure) =>
+                    setError(String(failure)),
+                  )
+                }
+              />
             </span>
           )}
           <Dropdown
@@ -2129,7 +2119,7 @@ const parseRuleValue = (value: string): ProjectRule | null =>
       ? { kind: "keep" }
       : { kind: "maxAge", days: Number(value.slice(4)) };
 const projectRuleOptions: readonly SelectOption<string>[] = [
-  { value: "rules", label: "Cleanup rules apply" },
+  { value: "rules", label: "Follow rules" },
   { value: "keep", label: "Always keep" },
   ...ageChoices.map((days) => ({
     value: `age:${days}`,

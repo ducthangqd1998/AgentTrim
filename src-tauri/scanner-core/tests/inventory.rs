@@ -1,14 +1,29 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use agenttrim_scanner::{Mapping, Provider, Source, scan};
-use rustix::fs::{CWD, FileType, Mode, mknodat};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::{
     fs,
-    os::unix::fs::symlink,
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
-use tempfile::tempdir;
+
+/// A temporary directory named by its real path. The scanner refuses a root reached through a
+/// link, and macOS temp paths start with the /var link.
+struct Temp(#[allow(dead_code)] tempfile::TempDir, PathBuf);
+
+impl Temp {
+    fn path(&self) -> &Path {
+        &self.1
+    }
+}
+
+fn tempdir() -> Temp {
+    let dir = tempfile::tempdir().unwrap();
+    let path = fs::canonicalize(dir.path()).unwrap();
+    Temp(dir, path)
+}
 
 const ID: &str = "11111111-2222-3333-4444-555555555555";
 const ID_OTHER: &str = "11111111-2222-3333-4444-555555555556";
@@ -30,13 +45,18 @@ fn source(provider: Provider, root: &Path) -> Source {
     }
 }
 
+/// A relative path as the scanner reports it, with the platform separator.
+fn rel(path: &str) -> String {
+    path.replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
 fn session(id: &str) -> String {
     format!("rollout-2026-11-20T01-02-03-{id}.jsonl")
 }
 
 #[test]
 fn baseline_totals_and_project_mapping() {
-    let temp = tempdir().unwrap();
+    let temp = tempdir();
     let codex = temp.path().join("codex");
     let ag = temp.path().join("antigravity");
     let header = b"{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/work/atlas\"}}\n";
@@ -107,7 +127,7 @@ fn baseline_totals_and_project_mapping() {
 
 #[test]
 fn groups_plain_and_compressed_but_measures_both_files() {
-    let root = tempdir().unwrap();
+    let root = tempdir();
     let plain = root.path().join("sessions").join(session(ID));
     write(
         &plain,
@@ -147,10 +167,11 @@ fn groups_plain_and_compressed_but_measures_both_files() {
     assert!(matches!(compressed.mapping, Mapping::Compressed));
 }
 
+#[cfg(unix)]
 #[test]
 fn skips_external_links_fifo_and_sensitive_paths() {
-    let root = tempdir().unwrap();
-    let outside = tempdir().unwrap();
+    let root = tempdir();
+    let outside = tempdir();
     let sentinel = outside.path().join("sentinel");
     let header = b"{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/outside/sentinel\"}}\n";
     write(&sentinel, header, 99);
@@ -158,14 +179,11 @@ fn skips_external_links_fifo_and_sensitive_paths() {
     fs::create_dir(&sessions).unwrap();
     symlink(&sentinel, sessions.join(session(ID))).unwrap();
     fs::hard_link(&sentinel, sessions.join(session(ID_OTHER))).unwrap();
-    mknodat(
-        CWD,
-        sessions.join(session(ID_INVALID)),
-        FileType::Fifo,
-        Mode::RUSR | Mode::WUSR,
-        0,
-    )
-    .unwrap();
+    let fifo = std::process::Command::new("mkfifo")
+        .arg(sessions.join(session(ID_INVALID)))
+        .status()
+        .unwrap();
+    assert!(fifo.success());
     let ag = root.path().join("antigravity");
     write(
         &ag.join("brain").join(ID).join("auth.json"),
@@ -210,7 +228,7 @@ fn skips_external_links_fifo_and_sensitive_paths() {
 
 #[test]
 fn honours_exclusions_cancellation_and_missing_layouts() {
-    let root = tempdir().unwrap();
+    let root = tempdir();
     write(
         &root.path().join("sessions/skip").join(session(ID)),
         b"",
@@ -237,7 +255,7 @@ fn honours_exclusions_cancellation_and_missing_layouts() {
 
 #[test]
 fn maps_antigravity_projects_from_conversation_summaries_db() {
-    let root = tempdir().unwrap();
+    let root = tempdir();
     write(&root.path().join("brain").join(ID).join("plan.md"), b"", 80);
     write(
         &root.path().join("brain").join(ID_OTHER).join("notes.md"),
@@ -277,4 +295,293 @@ fn maps_antigravity_projects_from_conversation_summaries_db() {
     assert!(matches!(mapped.mapping, Mapping::Recorded));
     assert!(unmapped.project.is_none());
     assert!(matches!(unmapped.mapping, Mapping::ProviderUnverified));
+}
+
+fn summaries(path: &Path) -> rusqlite::Connection {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT NOT NULL)",
+        [],
+    )
+    .unwrap();
+    conn
+}
+
+fn insert(conn: &rusqlite::Connection, id: &str, uri: &str) {
+    conn.execute(
+        "INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?1, ?2)",
+        [id, &format!("[\"{uri}\"]")],
+    )
+    .unwrap();
+}
+
+#[test]
+fn reads_wal_summaries_without_touching_provider_sidecars() {
+    let root = tempdir();
+    write(&root.path().join("brain").join(ID).join("plan.md"), b"", 8);
+    write(
+        &root.path().join("brain").join(ID_OTHER).join("plan.md"),
+        b"",
+        8,
+    );
+    let db = root.path().join("conversation_summaries.db");
+    let conn = summaries(&db);
+    conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+    conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+    insert(&conn, ID, "file:///work/checkpointed");
+    conn.pragma_update(None, "wal_checkpoint", "TRUNCATE")
+        .unwrap();
+    insert(&conn, ID_OTHER, "file:///work/in-wal");
+    let sidecars = |suffix: &str| {
+        fs::read(
+            root.path()
+                .join(format!("conversation_summaries.db{suffix}")),
+        )
+        .unwrap()
+    };
+    let (wal, shm, main) = (sidecars("-wal"), sidecars("-shm"), sidecars(""));
+
+    let result = scan(
+        &[source(Provider::Antigravity, root.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    let project = |id: &str| {
+        result
+            .entries
+            .iter()
+            .find(|entry| entry.conversation_id == id)
+            .unwrap()
+            .project
+            .clone()
+    };
+    assert_eq!(project(ID).as_deref(), Some("/work/checkpointed"));
+    assert_eq!(project(ID_OTHER), None);
+    assert_eq!(sidecars("-wal"), wal);
+    assert_eq!(sidecars("-shm"), shm);
+    assert_eq!(sidecars(""), main);
+    drop(conn);
+}
+
+#[cfg(unix)]
+#[test]
+fn ignores_a_symlinked_summary_database() {
+    let root = tempdir();
+    let outside = tempdir();
+    write(&root.path().join("brain").join(ID).join("plan.md"), b"", 8);
+    let conn = summaries(&outside.path().join("summaries.db"));
+    insert(&conn, ID, "file:///outside/sentinel");
+    drop(conn);
+    symlink(
+        outside.path().join("summaries.db"),
+        root.path().join("conversation_summaries.db"),
+    )
+    .unwrap();
+    let result = scan(
+        &[source(Provider::Antigravity, root.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    assert!(result.entries[0].project.is_none());
+    assert!(
+        result.sources[0]
+            .issues
+            .contains_key("unavailableProjectMetadata")
+    );
+}
+
+#[test]
+fn reports_sensitive_names_it_does_not_count() {
+    let root = tempdir();
+    write(
+        &root.path().join("brain").join(ID).join("config.json"),
+        b"",
+        30,
+    );
+    write(&root.path().join("brain").join(ID).join("plan.md"), b"", 8);
+    let result = scan(
+        &[source(Provider::Antigravity, root.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(result.entries[0].bytes, 8);
+    assert_eq!(
+        result.sources[0].issues.get("skippedSensitiveName"),
+        Some(&1)
+    );
+}
+
+/// Runs everywhere, including Windows, where creating symbolic links needs a privilege.
+#[test]
+fn skips_hard_linked_files_and_reads_nothing_outside() {
+    let root = tempdir();
+    let outside = tempdir();
+    let sentinel = outside.path().join("sentinel");
+    write(
+        &sentinel,
+        b"{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/outside\"}}\n",
+        77,
+    );
+    let sessions = root.path().join("sessions");
+    fs::create_dir(&sessions).unwrap();
+    fs::hard_link(&sentinel, sessions.join(session(ID))).unwrap();
+    let result = scan(
+        &[source(Provider::Codex, root.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].bytes, 77);
+    assert!(result.entries[0].project.is_none());
+}
+
+#[test]
+fn merges_the_antigravity_conversation_store_with_brain_artifacts() {
+    let root = tempdir();
+    write(&root.path().join("brain").join(ID).join("plan.md"), b"", 10);
+    write(
+        &root.path().join("conversations").join(format!("{ID}.db")),
+        b"",
+        300,
+    );
+    write(
+        &root
+            .path()
+            .join("conversations")
+            .join(format!("{ID}.db-wal")),
+        b"",
+        20,
+    );
+    write(
+        &root
+            .path()
+            .join("conversations")
+            .join(format!("{ID_OTHER}.pb")),
+        b"",
+        50,
+    );
+    write(
+        &root
+            .path()
+            .join("conversations")
+            .join(format!("{ID}.{ID_OTHER}.tmp")),
+        b"",
+        999,
+    );
+    write(
+        &root.path().join("conversations").join("notes.txt"),
+        b"",
+        999,
+    );
+    let result = scan(
+        &[source(Provider::Antigravity, root.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    let find = |id: &str| {
+        result
+            .entries
+            .iter()
+            .find(|entry| entry.conversation_id == id)
+            .unwrap()
+    };
+    assert_eq!(result.entries.len(), 2);
+    assert_eq!(find(ID).bytes, 330);
+    assert_eq!(
+        find(ID).paths,
+        [
+            rel(&format!("brain/{ID}")),
+            rel(&format!("conversations/{ID}.db")),
+            rel(&format!("conversations/{ID}.db-wal")),
+        ]
+    );
+    assert_eq!(find(ID_OTHER).bytes, 50);
+    assert!(result.sources[0].recognized);
+}
+
+#[test]
+fn groups_claude_transcripts_subagents_and_file_history_by_session() {
+    let root = tempdir();
+    let folder = root.path().join("projects/-work-atlas");
+    // The first records carry no working directory; a later one does.
+    let header = b"{\"type\":\"queue-operation\"}\n{\"type\":\"user\",\"cwd\":\"/work/atlas\"}\n";
+    write(&folder.join(format!("{ID}.jsonl")), header, 100);
+    write(&folder.join(ID).join("subagents/agent-a1.jsonl"), b"", 40);
+    write(&folder.join(ID).join("tool-results/out.txt"), b"", 7);
+    write(
+        &root.path().join("file-history").join(ID).join("a@v1"),
+        b"",
+        3,
+    );
+    // A transcript still being written, with no complete record, takes its folder's label.
+    write(&folder.join(format!("{ID_OTHER}.jsonl")), b"{\"type\"", 20);
+    // Memory and other files beside the transcripts are not conversations.
+    write(&folder.join("memory/MEMORY.md"), b"", 999);
+    write(&root.path().join("history.jsonl"), b"", 999);
+    write(&root.path().join("sessions/123.json"), b"", 999);
+    // File backups whose transcript is gone are still a session's storage.
+    write(
+        &root
+            .path()
+            .join("file-history")
+            .join(ID_INVALID)
+            .join("b@v1"),
+        b"",
+        5,
+    );
+    let result = scan(
+        &[source(Provider::Claude, root.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    let find = |id: &str| {
+        result
+            .entries
+            .iter()
+            .find(|entry| entry.conversation_id == id)
+            .unwrap()
+    };
+    assert!(result.sources[0].recognized);
+    assert_eq!(result.entries.len(), 3);
+    let main = find(ID);
+    assert_eq!(main.bytes, 150);
+    assert_eq!(main.project.as_deref(), Some("/work/atlas"));
+    assert!(matches!(main.mapping, Mapping::Recorded));
+    assert_eq!(
+        main.paths,
+        [
+            rel(&format!("projects/-work-atlas/{ID}.jsonl")),
+            rel(&format!("file-history/{ID}")),
+            rel(&format!("projects/-work-atlas/{ID}")),
+        ]
+    );
+    assert_eq!(find(ID_OTHER).project.as_deref(), Some("/work/atlas"));
+    let orphan = find(ID_INVALID);
+    assert_eq!(orphan.bytes, 5);
+    assert!(orphan.project.is_none());
+    assert!(matches!(orphan.mapping, Mapping::NoMetadata));
+    assert_eq!(
+        result.sources[0].issues.get("unavailableProjectMetadata"),
+        Some(&1)
+    );
+}
+
+#[test]
+fn a_claude_root_without_projects_is_not_recognized() {
+    let root = tempdir();
+    write(&root.path().join("settings.json"), b"", 10);
+    let result = scan(
+        &[source(Provider::Claude, root.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    assert!(!result.sources[0].recognized);
+    assert!(result.entries.is_empty());
 }

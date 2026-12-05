@@ -1,14 +1,26 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf, sync::atomic::AtomicBool};
 
-#[cfg(target_os = "linux")]
-mod linux;
+// Provider layouts and accounting are shared; `sys` confines every filesystem access to the
+// source root on each supported OS.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "sys_unix.rs"]
+mod sys;
+#[cfg(windows)]
+#[path = "sys_windows.rs"]
+mod sys;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod walk;
+
+/// Whether this build can scan. Other platforms report `unsupportedPlatform` per source.
+pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
     Codex,
     Antigravity,
+    Claude,
 }
 
 #[derive(Debug, Clone)]
@@ -68,11 +80,11 @@ pub fn scan(
     cancelled: &AtomicBool,
     notify: impl FnMut(Provider, usize),
 ) -> Result<Inventory, Cancelled> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     {
-        linux::scan(sources, cancelled, notify)
+        walk::scan(sources, cancelled, notify)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = (cancelled, notify);
         Ok(Inventory {

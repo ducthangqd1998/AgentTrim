@@ -23,7 +23,7 @@
 
 use crate::{
     cleanup::{self, Backup, Report},
-    scan::ScanState,
+    scan::{ScanInfo, ScanState},
     settings::Store,
 };
 use agenttrim_scanner::{Entry, Provider, Source, decimal_bytes};
@@ -230,14 +230,18 @@ fn now() -> i64 {
         .map_or(0, |time| time.as_secs() as i64)
 }
 
-fn selected(app: &AppHandle, scan_id: u64, provider: Provider) -> Result<(u64, Selected), String> {
+fn selected(
+    app: &AppHandle,
+    scan_id: u64,
+    provider: Provider,
+) -> Result<(ScanInfo, Selected), String> {
     let store = app.state::<Store>();
     let policy = store.policy(provider)?;
     let projects = store.project_rules()?;
-    let (revision, entries) = app
+    let (scan, entries) = app
         .state::<ScanState>()
         .provider_entries(scan_id, provider)?;
-    Ok((revision, select(&entries, &policy, &projects, now())))
+    Ok((scan, select(&entries, &policy, &projects, now())))
 }
 
 #[tauri::command]
@@ -247,7 +251,7 @@ pub async fn plan_retention(
     provider: Provider,
 ) -> Result<Plan, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (revision, selected) = selected(&app, scan_id, provider)?;
+        let (scan, selected) = selected(&app, scan_id, provider)?;
         let mut projects = BTreeMap::<Option<String>, (usize, u64)>::new();
         for entry in &selected.entries {
             let share = projects.entry(entry.project.clone()).or_default();
@@ -266,7 +270,7 @@ pub async fn plan_retention(
         let blocker = if selected.entries.is_empty() {
             None
         } else {
-            match cleanup::prepare_entries(&app, provider, revision, selected.entries.clone()) {
+            match cleanup::prepare_entries(&app, provider, scan, selected.entries.clone()) {
                 Ok(job) => cleanup::blocker(&job),
                 Err(message) => Some(message),
             }
@@ -305,11 +309,11 @@ pub async fn run_retention(
     provider: Provider,
 ) -> Result<Report, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (revision, selected) = selected(&app, scan_id, provider)?;
+        let (scan, selected) = selected(&app, scan_id, provider)?;
         if selected.entries.is_empty() {
             return Err("Nothing matches the cleanup rule.".into());
         }
-        let job = cleanup::prepare_entries(&app, provider, revision, selected.entries)?;
+        let job = cleanup::prepare_entries(&app, provider, scan, selected.entries)?;
         cleanup::run_job(&app, &job)
     })
     .await
@@ -388,8 +392,13 @@ pub async fn run_auto_cleanup(app: AppHandle) -> Result<Option<AutoReport>, Stri
         if !due(&automation, LAUNCH_DONE.load(Ordering::Relaxed), now) {
             return Ok(None);
         }
+        // The launch run happens at most once, on the first check: one whose conditions do
+        // not hold is skipped, not postponed to later in the session. Only a scan or cleanup
+        // in progress postpones it, to the next check.
+        let settle = || LAUNCH_DONE.store(true, Ordering::Relaxed);
         // Unreadable settings wait for the user to review them.
         let Ok((revision, sources)) = store.sources() else {
+            settle();
             return Ok(None);
         };
         let policies = store.policies()?;
@@ -407,14 +416,24 @@ pub async fn run_auto_cleanup(app: AppHandle) -> Result<Option<AutoReport>, Stri
             || automation.low_space_gib.is_some_and(|gib| {
                 !low_space(ruled.iter().map(|(source, _)| source.root.as_path()), gib)
             })
-            || app.state::<ScanState>().busy()
-            || RUNNING.swap(true, Ordering::AcqRel)
         {
+            settle();
             return Ok(None);
         }
-        LAUNCH_DONE.store(true, Ordering::Relaxed);
+        if app.state::<ScanState>().busy() || RUNNING.swap(true, Ordering::AcqRel) {
+            return Ok(None);
+        }
+        settle();
+        // Cleared on drop, so a panic in a provider call does not stop later runs.
+        struct Running;
+        impl Drop for Running {
+            fn drop(&mut self) {
+                RUNNING.store(false, Ordering::Release);
+            }
+        }
+        let running = Running;
         let report = apply_all(&app, revision, &ruled, &projects, now);
-        RUNNING.store(false, Ordering::Release);
+        drop(running);
         let report = report?;
         store.record_automation(|automation| {
             automation.last_run = Some(now);
@@ -435,6 +454,10 @@ fn apply_all(
     now: i64,
 ) -> Result<AutoReport, String> {
     let sources: Vec<Source> = ruled.iter().map(|(source, _)| source.clone()).collect();
+    let scan = ScanInfo {
+        revision,
+        started_at: now,
+    };
     let inventory = agenttrim_scanner::scan(&sources, &AtomicBool::new(false), |_, _| {})
         .map_err(|_| "The automatic scan was cancelled.".to_owned())?;
     let mut summary = Summary::default();
@@ -461,7 +484,7 @@ fn apply_all(
         if selected.entries.is_empty() {
             continue;
         }
-        let outcome = cleanup::prepare_entries(app, provider, revision, selected.entries)
+        let outcome = cleanup::prepare_entries(app, provider, scan, selected.entries)
             .and_then(|job| cleanup::run_job(app, &job));
         match outcome {
             Ok(report) => {

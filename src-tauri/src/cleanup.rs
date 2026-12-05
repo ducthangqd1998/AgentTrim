@@ -13,7 +13,7 @@
 //! putting the files back restores it. Sessions that Claude Code has open are left alone.
 
 use crate::{
-    scan::{ScanState, Selection},
+    scan::{ScanInfo, ScanState, Selection},
     settings::Store,
 };
 use agenttrim_scanner::{Entry, Provider, decimal_bytes};
@@ -79,20 +79,27 @@ pub(crate) struct Job {
     tool: Result<PathBuf, String>,
     /// For Antigravity: the app data directory name relative to `~/.gemini`.
     app_data_dir: Option<String>,
+    /// When the scan that found the entries started, in seconds since the epoch. A file
+    /// changed later may be in use again, so its conversation is left alone.
+    scanned_at: i64,
 }
 
 fn prepare(app: &AppHandle, selection: &Selection) -> Result<Job, String> {
-    let (revision, entries) = app.state::<ScanState>().select(selection)?;
-    prepare_entries(app, selection.provider, revision, entries)
+    let (scan, entries) = app.state::<ScanState>().select(selection)?;
+    prepare_entries(app, selection.provider, scan, entries)
 }
 
-/// Resolves and checks a cleanup of `entries`, all from `provider`, scanned at `revision`.
+/// Resolves and checks a cleanup of `entries`, all from `provider`, found by `scan`.
 pub(crate) fn prepare_entries(
     app: &AppHandle,
     provider: Provider,
-    revision: u64,
+    scan: ScanInfo,
     entries: Vec<Entry>,
 ) -> Result<Job, String> {
+    let ScanInfo {
+        revision,
+        started_at: scanned_at,
+    } = scan;
     if entries.is_empty() {
         return Err("No conversations are selected.".into());
     }
@@ -135,6 +142,7 @@ pub(crate) fn prepare_entries(
         entries,
         tool,
         app_data_dir,
+        scanned_at,
     })
 }
 
@@ -210,119 +218,7 @@ fn backup_folder(data_dir: &Path) -> Result<PathBuf, String> {
 }
 
 fn execute(job: &Job, staging: &Path) -> Result<Report, String> {
-    let tool = job.tool.as_ref().map_err(Clone::clone)?;
-    let mut failed = Vec::new();
-    let mut done = Vec::new();
-    // Conversations the provider still has. Their staged copies are dropped at the end.
-    let mut kept = HashSet::new();
-
-    // 1. Back up every file the provider is about to delete.
-    let mut ready = Vec::new();
-    for entry in &job.entries {
-        match back_up(&job.root, staging, entry, job.provider) {
-            Ok(()) => ready.push(entry),
-            Err(reason) => {
-                kept.insert(entry.conversation_id.as_str());
-                failed.push(Failure {
-                    conversation_id: entry.conversation_id.clone(),
-                    reason,
-                });
-            }
-        }
-    }
-
-    // 2. Delete through the provider, then confirm the files are gone.
-    match job.provider {
-        Provider::Codex => {
-            let ids: Vec<&str> = ready
-                .iter()
-                .map(|entry| entry.conversation_id.as_str())
-                .collect();
-            let outcomes = codex_delete(tool, &job.root, &ids);
-            for (entry, outcome) in ready.into_iter().zip(outcomes) {
-                match outcome
-                    .and_then(|()| gone(&job.root, entry, &["sessions", "archived_sessions"]))
-                {
-                    Ok(()) => done.push(entry),
-                    Err(reason) => {
-                        kept.insert(entry.conversation_id.as_str());
-                        failed.push(Failure {
-                            conversation_id: entry.conversation_id.clone(),
-                            reason,
-                        });
-                    }
-                }
-            }
-        }
-        Provider::Claude => {
-            let open = claude_open_sessions(&job.root);
-            for entry in ready {
-                let outcome = if open.contains(&entry.conversation_id) {
-                    Err("This session is open in Claude Code. Close it and try again.".to_owned())
-                } else {
-                    move_aside(&job.root, staging, entry, job.provider, |_| true)
-                };
-                match outcome {
-                    Ok(()) => done.push(entry),
-                    Err(reason) => failed.push(Failure {
-                        conversation_id: entry.conversation_id.clone(),
-                        reason,
-                    }),
-                }
-            }
-        }
-        Provider::Antigravity => {
-            let app_data_dir = job.app_data_dir.as_deref().unwrap_or_default();
-            for entry in ready {
-                let stored = entry
-                    .paths
-                    .iter()
-                    .any(|path| in_scope(path, "conversations"));
-                let deleted = if stored {
-                    agy_clean(tool, app_data_dir, &entry.conversation_id)
-                        .and_then(|()| gone(&job.root, entry, &["conversations"]))
-                } else {
-                    // Artifacts without a stored conversation are unknown to Antigravity.
-                    Ok(())
-                };
-                let outcome = match deleted {
-                    Err(reason) => {
-                        kept.insert(entry.conversation_id.as_str());
-                        Err(reason)
-                    }
-                    Ok(()) => move_aside(&job.root, staging, entry, job.provider, |path| {
-                        in_scope(path, "brain")
-                    })
-                    .map_err(|reason| {
-                        format!("The conversation was deleted, but its artifacts stayed: {reason}")
-                    }),
-                };
-                match outcome {
-                    Ok(()) => done.push(entry),
-                    Err(reason) => failed.push(Failure {
-                        conversation_id: entry.conversation_id.clone(),
-                        reason,
-                    }),
-                }
-            }
-        }
-    }
-
-    // 3. Keep backups only for conversations that were deleted: a kept conversation is still
-    // in place, and its staged copy would only clutter the Trash. Moved files are never staged
-    // copies, so they are not removed here.
-    for entry in job
-        .entries
-        .iter()
-        .filter(|entry| kept.contains(entry.conversation_id.as_str()))
-    {
-        for relative in &entry.paths {
-            if moved(job.provider, relative) {
-                continue;
-            }
-            let _ = fs::remove_file(staging.join(folder_name(job.provider)).join(relative));
-        }
-    }
+    let (done, failed) = delete_backed_up(job, staging)?;
 
     // 4. Hand the backup to the Trash. If that fails, the folder stays where it is.
     let has_backup = has_files(staging);
@@ -349,6 +245,123 @@ fn execute(job: &Job, staging: &Path) -> Result<Report, String> {
     })
 }
 
+/// Steps 1 to 3 of a cleanup: the entries deleted, with a backup of each in `staging`, and
+/// the ones that were not.
+fn delete_backed_up<'a>(
+    job: &'a Job,
+    staging: &Path,
+) -> Result<(Vec<&'a Entry>, Vec<Failure>), String> {
+    let tool = job.tool.as_ref().map_err(Clone::clone)?;
+    let mut failed = Vec::new();
+    let mut done = Vec::new();
+    // Entries the provider may still have, by index: a conversation ID can name more than one
+    // entry, such as a Codex thread in both `sessions/` and `archived_sessions/`.
+    let mut kept = HashSet::new();
+    let mut fail = |index: usize, reason: String, kept: &mut HashSet<usize>| {
+        kept.insert(index);
+        failed.push(Failure {
+            conversation_id: job.entries[index].conversation_id.clone(),
+            reason,
+        });
+    };
+
+    // 1. Check that each entry is as the scan saw it, then back up every file the provider is
+    // about to delete.
+    let mut ready = Vec::new();
+    for (index, entry) in job.entries.iter().enumerate() {
+        match unchanged(&job.root, entry, job.scanned_at)
+            .and_then(|()| back_up(&job.root, staging, entry, job.provider))
+        {
+            Ok(()) => ready.push(index),
+            Err(reason) => fail(index, reason, &mut kept),
+        }
+    }
+
+    // 2. Delete through the provider, then confirm the files are gone.
+    match job.provider {
+        Provider::Codex => {
+            let ids: Vec<&str> = ready
+                .iter()
+                .map(|index| job.entries[*index].conversation_id.as_str())
+                .collect();
+            let outcomes = codex_delete(tool, &job.root, &ids);
+            for (index, outcome) in ready.into_iter().zip(outcomes) {
+                let entry = &job.entries[index];
+                match outcome
+                    .and_then(|()| gone(&job.root, entry, &["sessions", "archived_sessions"]))
+                {
+                    Ok(()) => done.push(entry),
+                    Err(reason) => fail(index, reason, &mut kept),
+                }
+            }
+        }
+        Provider::Claude => {
+            let open = claude_open_sessions(&job.root);
+            for index in ready {
+                let entry = &job.entries[index];
+                let outcome = if open.contains(&entry.conversation_id) {
+                    Err("This session is open in Claude Code. Close it and try again.".to_owned())
+                } else {
+                    move_aside(&job.root, staging, entry, job.provider, |_| true)
+                };
+                match outcome {
+                    Ok(()) => done.push(entry),
+                    Err(reason) => fail(index, reason, &mut kept),
+                }
+            }
+        }
+        Provider::Antigravity => {
+            let app_data_dir = job.app_data_dir.as_deref().unwrap_or_default();
+            for index in ready {
+                let entry = &job.entries[index];
+                let stored = entry
+                    .paths
+                    .iter()
+                    .any(|path| in_scope(path, "conversations"));
+                let deleted = if stored {
+                    agy_clean(tool, app_data_dir, &entry.conversation_id)
+                        .and_then(|()| gone(&job.root, entry, &["conversations"]))
+                } else {
+                    // Artifacts without a stored conversation are unknown to Antigravity.
+                    Ok(())
+                };
+                let outcome = deleted.and_then(|()| {
+                    move_aside(&job.root, staging, entry, job.provider, |path| {
+                        in_scope(path, "brain")
+                    })
+                    .map_err(|reason| {
+                        format!("The conversation was deleted, but its artifacts stayed: {reason}")
+                    })
+                });
+                match outcome {
+                    Ok(()) => done.push(entry),
+                    Err(reason) => fail(index, reason, &mut kept),
+                }
+            }
+        }
+    }
+
+    // 3. Drop the staged copy of a file only while the original is still in place: then the
+    // copy would only clutter the Trash. A provider can fail after deleting some or all of a
+    // conversation's files (a timeout, or a sidecar it left behind), and those copies are the
+    // only backup. Moved files are never staged copies, so they are not removed here.
+    for index in kept {
+        let entry = &job.entries[index];
+        for relative in &entry.paths {
+            if moved(job.provider, relative) {
+                continue;
+            }
+            let still_there =
+                inside(&job.root, relative).is_ok_and(|path| fs::symlink_metadata(path).is_ok());
+            if still_there {
+                let _ = fs::remove_file(staging.join(folder_name(job.provider)).join(relative));
+            }
+        }
+    }
+
+    Ok((done, failed))
+}
+
 fn has_files(dir: &Path) -> bool {
     fs::read_dir(dir).is_ok_and(|items| {
         items.flatten().any(|item| {
@@ -363,7 +376,9 @@ fn has_files(dir: &Path) -> bool {
     })
 }
 
-/// A path from the snapshot, checked to stay inside the source root.
+/// A path from the snapshot, checked to stay inside the source root. The scanner never
+/// follows links, so a folder on the way that is now a link was swapped in after the scan:
+/// following it could reach files outside the source folder.
 fn inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let relative = Path::new(relative);
     if relative.as_os_str().is_empty()
@@ -373,7 +388,63 @@ fn inside(root: &Path, relative: &str) -> Result<PathBuf, String> {
     {
         return Err("The storage path is not inside the source folder.".into());
     }
-    Ok(root.join(relative))
+    let mut path = root.to_path_buf();
+    let mut parts = relative.components().peekable();
+    while let Some(part) = parts.next() {
+        path.push(part);
+        if parts.peek().is_some()
+            && fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_symlink())
+        {
+            return Err("A folder changed since the scan. Scan again.".into());
+        }
+    }
+    Ok(path)
+}
+
+/// Fails when nothing of the entry is left, as after an earlier cleanup, or when any of its
+/// files changed after the scan began: the conversation may be in use again, and the age and
+/// grace period that selected it no longer hold.
+fn unchanged(root: &Path, entry: &Entry, scanned_at: i64) -> Result<(), String> {
+    let mut present = false;
+    for relative in &entry.paths {
+        let path = inside(root, relative)?;
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        present = true;
+        if newest(&path, &meta, &mut 0).is_some_and(|time| time > scanned_at) {
+            return Err("This conversation changed since the scan. Scan again.".into());
+        }
+    }
+    if present {
+        Ok(())
+    } else {
+        Err("This conversation is already gone. Scan again.".into())
+    }
+}
+
+/// The latest modification time under a path, in seconds, without following links. Stops
+/// after `MAX_CHECKED` items, which keeps the check bounded on unexpectedly large folders.
+fn newest(path: &Path, meta: &fs::Metadata, seen: &mut usize) -> Option<i64> {
+    const MAX_CHECKED: usize = 100_000;
+    *seen += 1;
+    let own = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|time| time.as_secs() as i64);
+    if !meta.is_dir() {
+        return own;
+    }
+    let mut latest = own;
+    for item in fs::read_dir(path).into_iter().flatten().flatten() {
+        if *seen >= MAX_CHECKED {
+            break;
+        }
+        let Ok(child) = item.metadata() else { continue };
+        latest = latest.max(newest(&item.path(), &child, seen));
+    }
+    latest
 }
 
 /// Whether a path is under a top-level folder. Snapshot paths use the platform separator.
@@ -450,17 +521,17 @@ fn move_aside(
     provider: Provider,
     select: impl Fn(&str) -> bool,
 ) -> Result<(), String> {
-    let mut paths = Vec::new();
+    let (mut files, mut dirs) = (Vec::new(), Vec::new());
     for relative in entry.paths.iter().filter(|path| select(path)) {
         let source = inside(root, relative)?;
         match fs::symlink_metadata(&source) {
-            Ok(meta) if meta.is_file() => paths.insert(0, (relative, source)),
-            Ok(meta) if meta.is_dir() => paths.push((relative, source)),
+            Ok(meta) if meta.is_file() => files.push((relative, source)),
+            Ok(meta) if meta.is_dir() => dirs.push((relative, source)),
             Ok(_) => return Err("Files changed since the scan. Scan again.".into()),
             Err(_) => {}
         }
     }
-    for (relative, source) in paths {
+    for (relative, source) in files.into_iter().chain(dirs) {
         let target = staging.join(folder_name(provider)).join(relative);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("Backup failed: {error}"))?;
@@ -685,21 +756,27 @@ fn agy_clean(agy: &Path, app_data_dir: &str, id: &str) -> Result<(), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     hide_window(&mut command);
-    let child = command
+    let mut child = command
         .spawn()
         .map_err(|error| format!("Could not start Antigravity: {error}"))?;
+    // Read stderr on the side, so a full pipe never stalls agy.
     let (send, receive) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = send.send(child.wait_with_output());
-    });
-    let output = receive
-        .recv_timeout(CALL_TIMEOUT)
-        .map_err(|_| "Antigravity did not answer in time.".to_owned())?
-        .map_err(|error| error.to_string())?;
-    if output.status.success() {
+    if let Some(mut stderr) = child.stderr.take() {
+        thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stderr, &mut text);
+            let _ = send.send(text);
+        });
+    }
+    let status =
+        wait_or_kill(&mut child, CALL_TIMEOUT).map_err(|reason| format!("Antigravity {reason}"))?;
+    if status.success() {
         Ok(())
     } else {
-        let text = String::from_utf8_lossy(&output.stderr);
+        let stderr = receive
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap_or_default();
+        let text = String::from_utf8_lossy(&stderr);
         let line = text
             .lines()
             .find(|line| !line.trim().is_empty())
@@ -725,6 +802,31 @@ fn find_agy(home: &Path) -> Result<PathBuf, String> {
 }
 
 // ---- Shared --------------------------------------------------------------------------------
+
+/// Waits for a child process. After `timeout` it is stopped, so it cannot go on changing
+/// provider storage once the cleanup has moved on.
+fn wait_or_kill(
+    child: &mut Child,
+    timeout: Duration,
+) -> Result<std::process::ExitStatus, &'static str> {
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if start.elapsed() < timeout => thread::sleep(Duration::from_millis(50)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("did not finish in time and was stopped.");
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("could not be monitored and was stopped.");
+            }
+        }
+    }
+}
 
 /// PATH, plus the usual install folders: apps launched from Finder get a minimal PATH.
 fn common_bins(home: &Path) -> Vec<PathBuf> {
@@ -1024,5 +1126,128 @@ mod tests {
         assert!(!is_uuid("01a24468-604a-72a0-8da5-31b65348c3d"));
         assert!(!is_uuid("--yes"));
         assert!(!is_uuid("01a24468-604a-72a0-8da5-31b65348c3dZ"));
+    }
+
+    fn now_secs() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64
+    }
+
+    fn set_mtime(path: &Path, seconds: i64) {
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds as u64))
+            .unwrap();
+    }
+
+    #[test]
+    fn entries_changed_or_gone_since_the_scan_are_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("projects/-work/a/subagents/agent.jsonl");
+        fs::create_dir_all(nested.parent().unwrap()).unwrap();
+        fs::write(&nested, b"x").unwrap();
+        fs::write(root.path().join("projects/-work/a.jsonl"), b"x").unwrap();
+        let id = "11111111-2222-3333-4444-555555555555";
+        let paths = [
+            "projects/-work/a.jsonl".to_owned(),
+            "projects/-work/a".to_owned(),
+        ];
+        let current = entry(Provider::Claude, id, &paths);
+        let scanned_at = now_secs() + 10;
+        assert!(unchanged(root.path(), &current, scanned_at).is_ok());
+
+        // A file deep inside a folder changed after the scan began.
+        set_mtime(&nested, scanned_at + 60);
+        let error = unchanged(root.path(), &current, scanned_at).unwrap_err();
+        assert!(error.contains("changed since the scan"), "{error}");
+
+        // Deleted already, for example by an earlier cleanup of the same snapshot.
+        let deleted = entry(Provider::Claude, id, &["projects/-gone/a.jsonl".to_owned()]);
+        let error = unchanged(root.path(), &deleted, scanned_at).unwrap_err();
+        assert!(error.contains("already gone"), "{error}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_folder_swapped_for_a_link_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("a.jsonl"), b"x").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("projects")).unwrap();
+        assert!(inside(root.path(), "projects/a.jsonl").is_err());
+        assert!(
+            unchanged(
+                root.path(),
+                &entry(
+                    Provider::Claude,
+                    "11111111-2222-3333-4444-555555555555",
+                    &["projects/a.jsonl".to_owned()],
+                ),
+                i64::MAX,
+            )
+            .is_err()
+        );
+        assert!(inside(root.path(), "sessions/a.json").is_ok());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_provider_tool_that_hangs_is_stopped() {
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let start = std::time::Instant::now();
+        assert!(wait_or_kill(&mut child, Duration::from_millis(200)).is_err());
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_partly_deleted_conversation_keeps_its_backup() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let staging = tempfile::tempdir().unwrap();
+        let tools = tempfile::tempdir().unwrap();
+        let id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        let paths = [
+            format!("conversations/{id}.db"),
+            format!("conversations/{id}.db-wal"),
+        ];
+        fs::create_dir_all(root.path().join("conversations")).unwrap();
+        for path in &paths {
+            fs::write(root.path().join(path), b"data").unwrap();
+        }
+        // An agy that deletes the database but leaves its write-ahead log behind.
+        let agy = tools.path().join("agy");
+        fs::write(
+            &agy,
+            format!(
+                "#!/bin/sh\nrm -f '{}/conversations/'\"$5\".db\n",
+                root.path().display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
+        let job = Job {
+            provider: Provider::Antigravity,
+            root: root.path().to_owned(),
+            entries: vec![entry(Provider::Antigravity, id, &paths)],
+            tool: Ok(agy),
+            app_data_dir: Some("antigravity".into()),
+            scanned_at: now_secs() + 10,
+        };
+        let (done, failed) = delete_backed_up(&job, staging.path()).unwrap();
+        assert!(done.is_empty());
+        assert_eq!(failed.len(), 1);
+        let staged = staging.path().join("antigravity");
+        // The deleted database survives only in the backup, so its copy stays there.
+        assert!(!root.path().join(&paths[0]).exists());
+        assert_eq!(fs::read(staged.join(&paths[0])).unwrap(), b"data");
+        // The log is still in place, so its copy is dropped.
+        assert!(root.path().join(&paths[1]).exists());
+        assert!(!staged.join(&paths[1]).exists());
     }
 }

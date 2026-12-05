@@ -58,13 +58,14 @@ impl ScanState {
             inner.next_id += 1;
             let mut snapshot = Snapshot::new(inner.next_id, revision, inventory);
             snapshot.summary.finished_at = finished_at;
+            snapshot.started_at = finished_at as i64;
             snapshot.summary.restored = true;
             inner.snapshot = Some(snapshot);
         }
     }
 
     /// The selected entries and the settings revision they were scanned with.
-    pub fn select(&self, selection: &Selection) -> Result<(u64, Vec<Entry>), String> {
+    pub fn select(&self, selection: &Selection) -> Result<(ScanInfo, Vec<Entry>), String> {
         let inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
         let snapshot = inner
             .snapshot
@@ -90,7 +91,7 @@ impl ScanState {
         if entries.is_empty() {
             return Err("No conversations are selected.".into());
         }
-        Ok((snapshot.summary.scope_revision, entries))
+        Ok((snapshot.info(), entries))
     }
 
     /// Every entry of one provider in the given snapshot, with its settings revision.
@@ -98,7 +99,7 @@ impl ScanState {
         &self,
         scan_id: u64,
         provider: Provider,
-    ) -> Result<(u64, Vec<Entry>), String> {
+    ) -> Result<(ScanInfo, Vec<Entry>), String> {
         let inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
         let snapshot = inner
             .snapshot
@@ -114,7 +115,7 @@ impl ScanState {
             .filter(|entry| entry.provider == provider)
             .cloned()
             .collect();
-        Ok((snapshot.summary.scope_revision, entries))
+        Ok((snapshot.info(), entries))
     }
 
     /// Marks a cleanup as running, so no scan starts until `end_cleanup`.
@@ -179,12 +180,29 @@ struct Group {
     modified_at: Option<i64>,
 }
 
+/// What a cleanup needs to know about the scan that found its entries.
+#[derive(Clone, Copy, Debug)]
+pub struct ScanInfo {
+    /// The settings revision the scan used.
+    pub revision: u64,
+    /// When the scan started, in seconds since the epoch.
+    pub started_at: i64,
+}
+
 struct Snapshot {
+    started_at: i64,
     summary: Summary,
     entries: Vec<Entry>,
 }
 
 impl Snapshot {
+    fn info(&self) -> ScanInfo {
+        ScanInfo {
+            revision: self.summary.scope_revision,
+            started_at: self.started_at,
+        }
+    }
+
     fn new(scan_id: u64, scope_revision: u64, inventory: Inventory) -> Self {
         let mut group_map = BTreeMap::<(Provider, Option<String>), Group>::new();
         let mut total = 0u64;
@@ -227,6 +245,9 @@ impl Snapshot {
             sources: inventory.sources,
         };
         Self {
+            // Callers that know when the scan began set it; until then cleanup sees every
+            // file as changed since the scan.
+            started_at: 0,
             summary,
             entries: inventory.entries,
         }
@@ -285,6 +306,9 @@ pub fn start_scan(app: AppHandle, on_progress: Channel<Progress>) -> Result<u64,
     });
     drop(inner);
     tauri::async_runtime::spawn_blocking(move || {
+        let started_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_secs() as i64);
         // A panic must not leave the job registered, or every later scan is refused.
         let work = panic::catch_unwind(AssertUnwindSafe(|| {
             agenttrim_scanner::scan(&sources, &cancel, |provider, count| {
@@ -296,7 +320,7 @@ pub fn start_scan(app: AppHandle, on_progress: Channel<Progress>) -> Result<u64,
             })
         }));
         let scope = Scope::of(&sources);
-        let (outcome, sources) = finish(&app, id, revision, &scope, &cancel, work);
+        let (outcome, sources) = finish(&app, id, revision, started_at, &scope, &cancel, work);
         let _ = on_progress.send(Progress::Finished {
             scan_id: id,
             outcome,
@@ -310,6 +334,7 @@ fn finish(
     app: &AppHandle,
     id: u64,
     revision: u64,
+    started_at: i64,
     scope: &[Scope],
     cancel: &AtomicBool,
     work: std::thread::Result<Result<Inventory, Cancelled>>,
@@ -324,7 +349,8 @@ fn finish(
         }
         Ok(Ok(inventory)) => {
             let coverage = inventory.sources.clone();
-            let next = Snapshot::new(id, revision, inventory);
+            let mut next = Snapshot::new(id, revision, inventory);
+            next.started_at = started_at;
             let outcome = if next.summary.partial {
                 Outcome::Partial
             } else {

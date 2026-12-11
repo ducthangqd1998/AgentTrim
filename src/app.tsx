@@ -17,7 +17,6 @@ import {
   RefreshCw,
   Search,
   Settings2,
-  ShieldCheck,
   Sun,
   Trash2,
   X,
@@ -834,11 +833,6 @@ export function App() {
             )}
           </div>
         )}
-
-        <div class="sidebar-footer">
-          <ShieldCheck size={13} aria-hidden="true" />
-          <span>Local · Read-only scans</span>
-        </div>
       </aside>
 
       <main id="main" class="main" tabIndex={-1}>

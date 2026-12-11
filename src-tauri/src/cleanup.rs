@@ -780,7 +780,8 @@ impl<'a> Server<'a> {
         for params in params_list {
             self.next += 1;
             pending.insert(self.next, pending.len());
-            let message = serde_json::json!({ "id": self.next, "method": method, "params": params });
+            let message =
+                serde_json::json!({ "id": self.next, "method": method, "params": params });
             let stdin = self.stdin.as_mut().ok_or("Codex closed its input.")?;
             writeln!(stdin, "{message}").map_err(|_| "Codex stopped responding.".to_owned())?;
         }
@@ -1180,7 +1181,9 @@ mod tests {
         let agy = find_agy(&home).unwrap();
         let name = format!("agenttrim-test-{}", std::process::id());
         let root = home.join(".gemini").join(&name);
-        let staging = tempfile::tempdir().unwrap();
+        // Same volume as `root`: across volumes `move_aside` sends files straight to the Trash,
+        // and /tmp is often a separate tmpfs.
+        let staging = tempfile::tempdir_in(home.join(".gemini")).unwrap();
         let id = "05db5406-2848-46de-8dd4-3c4093650c2b";
         fs::create_dir_all(root.join("conversations")).unwrap();
         fs::create_dir_all(root.join("brain").join(id)).unwrap();

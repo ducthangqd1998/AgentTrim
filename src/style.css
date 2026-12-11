@@ -224,17 +224,6 @@
   font-size: var(--fs-sm);
 }
 
-.sidebar-footer {
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 8px 2px;
-  border-top: 1px solid var(--line);
-  color: var(--secondary);
-  font-size: var(--fs-sm);
-}
-
 /* Color dots & provider icons */
 .provider-icon {
   flex: none;
@@ -1552,8 +1541,7 @@
     min-height: 44px;
     padding: 6px 10px;
   }
-  .sidebar-tree,
-  .sidebar-footer {
+  .sidebar-tree {
     display: none;
   }
   .toolbar {

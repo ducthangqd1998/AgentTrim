@@ -409,7 +409,8 @@ code {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 4px 11px;
+  padding: 0 11px;
+  line-height: 1;
   border-radius: var(--radius-sm);
   border: 1px solid var(--control-border);
   background: var(--control-bg);
@@ -724,11 +725,13 @@ code {
 .switch::after {
   content: "";
   display: block;
-  width: 15px;
-  height: 15px;
+  /* Content box is 30x14 (36x20 minus 1px border and 2px padding): the knob fills the
+   * height and travels the rest of the width, so both side gaps are equal. */
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 2.5px rgb(0 0 0 / 28%);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 28%);
   transition: transform 140ms var(--ease-out);
 }
 .switch:checked {

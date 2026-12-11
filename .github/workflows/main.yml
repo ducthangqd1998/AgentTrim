@@ -1,0 +1,24 @@
+name: Main
+
+# After a merge into main: the scanner on macOS and Windows, which the pull request gate
+# (ci.yml) leaves out because those runners are slow. See ci.yml for how the workflows divide.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".github/ISSUE_TEMPLATE/**"
+
+# Runs are not cancelled: every commit on main keeps its own result.
+concurrency:
+  group: main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scanner:
+    uses: ./.github/workflows/scanner.yml

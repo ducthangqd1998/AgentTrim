@@ -1,6 +1,6 @@
 # Contributing to AgentTrim
 
-AgentTrim has a Linux development preview. Contributions that help verify provider layouts, improve the specification, or make the desktop workflow easier to understand are welcome. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+AgentTrim is a development preview for macOS, Windows, and Linux. Contributions that help verify provider layouts, improve the specification, or make the desktop workflow easier to understand are welcome. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Choose a contribution
 
@@ -14,7 +14,7 @@ Use synthetic examples in public issues and pull requests. Keep transcripts, cre
 
 1. For substantial changes to provider scope, filesystem access, cleanup behavior, or architecture, open an issue with evidence and proposed acceptance criteria first.
 2. Fork the repository, create a branch for one change, and update the relevant documentation or fixtures with it.
-3. Check relative links and review the rendered Markdown. For research, compare the expected results against the [acceptance criteria](docs/verification.md). List any checks you could not run.
+3. Run the checks in the [README](README.md#development-preview) (`pnpm build`, `cargo fmt`, `cargo clippy`, `cargo test`), check relative links, and review the rendered Markdown. For research, compare the expected results against the [acceptance criteria](docs/verification.md). List any checks you could not run.
 4. Open a pull request with a short summary, a related issue if one exists, and the validation results. For provider research, include versions and a sanitized fixture or manifest.
 
 See the [README](README.md#development-preview) for development and test commands. Contributions are made under the [Apache License 2.0](LICENSE).

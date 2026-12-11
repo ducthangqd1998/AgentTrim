@@ -1,6 +1,6 @@
 # AgentTrim
 
-AgentTrim is a planned local-first desktop app for finding out how much space AI coding agents use, with a breakdown by provider, project, and conversation.
+AgentTrim is a local-first desktop app that shows how much space AI coding agents use, with a breakdown by provider, project, and conversation, and trims it with reviewable cleanup rules.
 
 > [!NOTE]
 > **Status: development preview for macOS, Windows, and Linux.** Preview installers are on the [Releases](https://github.com/ducthangqd1998/AgentTrim/releases) page. Provider layouts are covered by synthetic fixtures. Compatibility on real installations is still being validated.
@@ -24,8 +24,12 @@ Select **View sample data** to explore the UI without scanning provider data. Fo
 
 ```sh
 pnpm build
+cargo fmt --all --check --manifest-path src-tauri/Cargo.toml
+cargo clippy --workspace --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
 cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
 ```
+
+These are the checks CI runs. `pnpm build` also type-checks the UI. A few tests run the real `codex` and `agy` binaries against throwaway data and are ignored by default: `cargo test --manifest-path src-tauri/Cargo.toml -- --ignored`. The Antigravity one needs `AGENTTRIM_AGY_SAMPLE` set to a copy of a conversation `.db` file.
 
 ## Storage coverage
 
@@ -33,7 +37,8 @@ cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
 - Browse conversations and artifacts where the storage layout can be verified. Group conversations by project when reliable metadata is available and show the rest as **Unassigned**.
 - Sort by size or last modification, configure exclusions, and see when scan coverage is incomplete.
 - Keep provider data on the device. Scans are read-only within the selected scope.
-- Delete selected conversations, or every conversation in a project. Codex and Antigravity delete through their own commands after a backup copy goes to the Trash. Claude Code sessions move to the Trash; sessions open in Claude Code are skipped.
+- Delete selected conversations, or every conversation in a project. Codex and Antigravity delete through their own commands after a backup copy goes to the Trash. Claude Code sessions move to the Trash; sessions open in Claude Code are skipped. A progress bar shows each conversation as it is deleted.
+- Set cleanup rules per provider (an age limit and a size limit) and per project (always keep, or its own age). Rules never delete anything until you review and apply them, unless you turn on a schedule.
 
 | Provider | Preview scan scope | Project mapping |
 | --- | --- | --- |
@@ -41,13 +46,13 @@ cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
 | Google Antigravity App | Experimental inventory of the conversation store `conversations/<id>.db` or `.pb` (measured from metadata, never opened) and the artifact folders `brain/<id>/` under `~/.gemini/antigravity/`. | Experimental: label a conversation with the first local folder in `workspace_uris` from `conversation_summaries.db`, copied into memory through the validated file handle. Rows still in the WAL, and conversations without a usable record, stay under **Unassigned**. |
 | Claude Code | Session transcripts `projects/<folder>/<id>.jsonl`, their subagent and tool-result folders `projects/<folder>/<id>/`, and file backups `file-history/<id>/` under `CLAUDE_CONFIG_DIR` or the default `~/.claude/`. Memory folders, settings, and the history file are not counted. | Group by the working directory in the first transcript record that has one. A transcript that cannot be read takes the label of another in the same folder. File backups without a transcript stay under **Unassigned**. |
 
-The scanner confines every read to the selected root on each OS. Linux uses `openat2` to refuse links and mount crossings. macOS opens each component relative to its parent with `O_NOFOLLOW` and compares devices. Windows opens each component relative to its parent handle with `NtCreateFile`, never follows reparse points such as symbolic links and junctions, and compares volumes. CI runs the scanner tests on all three. Real provider installations are still being validated on each OS. [Provider research](docs/research.md) · [Fixture coverage](docs/layout-fixtures.md)
+The scanner confines every read to the selected root on each OS. Linux uses `openat2` to refuse links and mount crossings. macOS opens each component relative to its parent with `O_NOFOLLOW` and compares devices. Windows opens each component relative to its parent handle with `NtCreateFile`, never follows reparse points such as symbolic links and junctions, and compares volumes. CI runs the scanner tests on all three. Real provider installations are still being validated on each OS. [Provider research](docs/research.md)
 
 ## Roadmap
 
-1. **Storage visibility.** Validate provider layouts and build the read-only scanner, Projects view, and Settings. The proposed stack is Tauri 2, Rust, Preact, and TypeScript.
-2. **Manual cleanup.** Preview: delete conversations from a project through provider tooling, with a reclaim estimate, a confirmation sheet, and a backup in the Trash. See [Cleanup](docs/mvp-spec.md#cleanup).
-3. **Retention.** Preview: per-provider cleanup rules with an age limit and a size limit, per-project exceptions (always keep, or a project's own age), and a review before anything is deleted. Rules run when applied, or on an opt-in schedule: when AgentTrim opens or daily while it is open, optionally only when free space is low. See [Cleanup rules](docs/mvp-spec.md#cleanup-rules).
+1. **Storage visibility.** Validate provider layouts and build the read-only scanner, Projects view, and Settings, on Tauri 2, Rust, Preact, and TypeScript.
+2. **Manual cleanup.** Preview: delete conversations from a project through provider tooling, with a reclaim estimate, a confirmation sheet, a backup in the Trash, and live progress. See [Cleanup](docs/mvp-spec.md#cleanup).
+3. **Retention.** Preview: per-provider cleanup rules with an age limit and a size limit, per-project exceptions (always keep, or a project's own age), and a review before anything is deleted. A project's review covers only that project. Rules run when applied, or on an opt-in schedule: when AgentTrim opens or daily while it is open, optionally only when free space is low. See [Cleanup rules](docs/mvp-spec.md#cleanup-rules).
 
 ## Documentation
 

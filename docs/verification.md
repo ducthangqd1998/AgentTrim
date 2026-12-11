@@ -1,6 +1,6 @@
 # Verification and acceptance criteria
 
-**Status: proposed.** These checks define the evidence required for the first implementation and later platform support. See [provider research](research.md), the [technical specification](mvp-spec.md), and the [screen design](ux.md).
+**Status: partly implemented.** The scanner, cleanup, and retention behavior below is covered by automated tests that CI runs (`cargo test --workspace`, plus ignored integration tests that run the real `codex` and `agy` binaries). Real-installation validation, the UI checks in D5, and macOS and Windows support claims are still manual. See [provider research](research.md), the [technical specification](mvp-spec.md), and the [screen design](ux.md).
 
 ## Before implementation
 

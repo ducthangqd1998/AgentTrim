@@ -73,11 +73,11 @@ components:
 
 ## Overview
 
-AgentTrim borrows the macOS desktop pattern of an inset sidebar, a compact toolbar, and readable content on a stable surface. Restrained frosted glass and a soft reflection along the chrome edge give the shell depth. Cool grays and a user-selectable accent color (defaulting to Blue) establish AgentTrim's identity. This document is the proposed token source while the application is in design. [Apple Human Interface Guidelines on materials](https://developer.apple.com/design/human-interface-guidelines/materials)
+AgentTrim borrows the macOS desktop pattern of an inset sidebar, a compact toolbar, and readable content on a stable surface. Restrained frosted glass and a soft reflection along the chrome edge give the shell depth. Cool grays and a user-selectable accent color (defaulting to Blue) establish AgentTrim's identity. This document is the token source for the application. [Apple Human Interface Guidelines on materials](https://developer.apple.com/design/human-interface-guidelines/materials)
 
 ## Colors
 
-Base tokens are light mode. The corresponding `-dark` tokens define dark mode. Light uses cool porcelain surfaces. Dark uses neutral carbon/obsidian surfaces (`#0E0F12`–`#23252A`, inspired by Antigravity Dark) with a lighter action color tuned for contrast. Use `primary` for the main action, selection indicator, and focus ring. Use `control-border` for input boundaries. Use `secondary-text` for paths, metadata, and timestamps. Each status has a text label.
+Base tokens are light mode. The corresponding `-dark` tokens define dark mode. Light uses cool porcelain surfaces. Dark uses neutral carbon/obsidian surfaces (`#0E0F12`–`#23252A`, inspired by Antigravity Dark) with a lighter action color tuned for contrast. Use `primary` for the main action and the selection indicator. Keyboard focus shows a soft `primary` ring (`outline` in `accent-soft`); mouse clicks never draw one. Controls use a uniform 1 px border: lighter and flatter in dark mode, where a bright border reads as a hard outline. Use `control-border` for input boundaries. Use `secondary-text` for paths, metadata, and timestamps. Each status has a text label.
 
 In Settings, **Appearance** offers **System**, **Light**, and **Dark**, plus a dropdown **Accent color** palette inspired by Antigravity (**Blue**, **Sky**, **Mint**, **Solar**, **Coral**, **Carbon**) that persists across restarts. System and Blue are the defaults. Resolve the stored preference when the shell opens so the initial frame uses the selected theme and accent.
 
@@ -94,8 +94,8 @@ Keep the native title bar and native window controls. Use a 224 px inset sidebar
 Keep one AgentTrim identity on every OS and adapt only where the platform convention is strong. The app sets `data-platform` on the root element from the WebView user agent.
 
 - **macOS.** Use an overlay title bar with a hidden title. The sidebar starts below the traffic lights, and the toolbar and sidebar top move the window.
-- **Linux and Windows.** Keep the native title bar. Raise the root font size so body text matches GNOME and Windows defaults of about 14–15 px.
-- **Windows.** Use tighter control radii and thin, theme-aware scrollbars.
+- **Linux.** Keep the native title bar. Keep the root font at 16 px, so every `rem` size lands on whole pixels and WebKitGTK text stays sharp, and raise the type tokens (`--fs-xs` to `--fs-base`) by 1 px to match GNOME's body text. The app also turns off WebKitGTK's DMABUF renderer, which blurs text on some Wayland setups.
+- **Windows.** Keep the native title bar and raise the root font size so body text matches the Windows default of about 14–15 px. Use tighter control radii and thin, theme-aware scrollbars.
 - **Shortcuts.** Use Command on macOS and Control elsewhere: `R` scans, `F` finds a project, `,` opens Settings, and `[` returns to the overview.
 
 ## Elevation & Depth

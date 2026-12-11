@@ -19,7 +19,7 @@ use crate::{
 use agenttrim_scanner::{Entry, Provider, decimal_bytes};
 use serde::Serialize;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     ffi::OsString,
     fs,
     io::{BufRead, BufReader, Write},
@@ -29,9 +29,20 @@ use std::{
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupProgress {
+    done: usize,
+    total: usize,
+    current_id: String,
+}
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
+/// `thread/delete` requests written to the Codex app server before reading their answers.
+/// Pipelining hides the per-request round trip; a small window keeps a hung server cheap.
+const CODEX_BATCH: usize = 16;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -202,7 +213,18 @@ pub(crate) fn run_job(app: &AppHandle, job: &Job) -> Result<Report, String> {
         .app_data_dir()
         .map_err(|error| error.to_string())
         .and_then(|dir| backup_folder(&dir));
-    let result = staging.and_then(|staging| execute(job, &staging));
+    let result = staging.and_then(|staging| {
+        execute_with(job, &staging, &mut |done, total, current_id| {
+            let _ = app.emit(
+                "cleanup:progress",
+                CleanupProgress {
+                    done,
+                    total,
+                    current_id: current_id.to_owned(),
+                },
+            );
+        })
+    });
     state.end_cleanup();
     result
 }
@@ -217,8 +239,12 @@ fn backup_folder(data_dir: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn execute(job: &Job, staging: &Path) -> Result<Report, String> {
-    let (done, failed) = delete_backed_up(job, staging)?;
+fn execute_with(
+    job: &Job,
+    staging: &Path,
+    on_progress: &mut dyn FnMut(usize, usize, &str),
+) -> Result<Report, String> {
+    let (done, failed) = delete_backed_up(job, staging, on_progress)?;
 
     // 4. Hand the backup to the Trash. If that fails, the folder stays where it is.
     let has_backup = has_files(staging);
@@ -250,6 +276,7 @@ fn execute(job: &Job, staging: &Path) -> Result<Report, String> {
 fn delete_backed_up<'a>(
     job: &'a Job,
     staging: &Path,
+    on_progress: &mut dyn FnMut(usize, usize, &str),
 ) -> Result<(Vec<&'a Entry>, Vec<Failure>), String> {
     let tool = job.tool.as_ref().map_err(Clone::clone)?;
     let mut failed = Vec::new();
@@ -284,12 +311,18 @@ fn delete_backed_up<'a>(
                 .iter()
                 .map(|index| job.entries[*index].conversation_id.as_str())
                 .collect();
-            let outcomes = codex_delete(tool, &job.root, &ids);
+            let outcomes = codex_delete(tool, &job.root, &ids, on_progress);
+            let scopes = ["sessions", "archived_sessions"];
             for (index, outcome) in ready.into_iter().zip(outcomes) {
                 let entry = &job.entries[index];
-                match outcome
-                    .and_then(|()| gone(&job.root, entry, &["sessions", "archived_sessions"]))
-                {
+                // Deleting a thread also deletes its subagent threads, so a later request for
+                // one of them is refused ("no rollout found") although it is already gone.
+                // What matters is that the files are gone; the backup still holds them.
+                let outcome = match outcome {
+                    Ok(()) => gone(&job.root, entry, &scopes),
+                    Err(reason) => gone(&job.root, entry, &scopes).map_err(|_| reason),
+                };
+                match outcome {
                     Ok(()) => done.push(entry),
                     Err(reason) => fail(index, reason, &mut kept),
                 }
@@ -297,7 +330,8 @@ fn delete_backed_up<'a>(
         }
         Provider::Claude => {
             let open = claude_open_sessions(&job.root);
-            for index in ready {
+            let total = ready.len();
+            for (step, index) in ready.into_iter().enumerate() {
                 let entry = &job.entries[index];
                 let outcome = if open.contains(&entry.conversation_id) {
                     Err("This session is open in Claude Code. Close it and try again.".to_owned())
@@ -308,11 +342,13 @@ fn delete_backed_up<'a>(
                     Ok(()) => done.push(entry),
                     Err(reason) => fail(index, reason, &mut kept),
                 }
+                on_progress(step + 1, total, &entry.conversation_id);
             }
         }
         Provider::Antigravity => {
             let app_data_dir = job.app_data_dir.as_deref().unwrap_or_default();
-            for index in ready {
+            let total = ready.len();
+            for (step, index) in ready.into_iter().enumerate() {
                 let entry = &job.entries[index];
                 let stored = entry
                     .paths
@@ -337,6 +373,7 @@ fn delete_backed_up<'a>(
                     Ok(()) => done.push(entry),
                     Err(reason) => fail(index, reason, &mut kept),
                 }
+                on_progress(step + 1, total, &entry.conversation_id);
             }
         }
     }
@@ -595,7 +632,12 @@ fn claude_open_sessions(root: &Path) -> HashSet<String> {
 // ---- Codex ---------------------------------------------------------------------------------
 
 /// Deletes threads with the Codex app server, one `thread/delete` request each.
-fn codex_delete(codex: &Path, codex_home: &Path, ids: &[&str]) -> Vec<Result<(), String>> {
+fn codex_delete(
+    codex: &Path,
+    codex_home: &Path,
+    ids: &[&str],
+    on_progress: &mut dyn FnMut(usize, usize, &str),
+) -> Vec<Result<(), String>> {
     if ids.is_empty() {
         return Vec::new();
     }
@@ -621,14 +663,33 @@ fn codex_delete(codex: &Path, codex_home: &Path, ids: &[&str]) -> Vec<Result<(),
             }),
         )?;
         server.notify("initialized")?;
+        let total = ids.len();
+        let mut results: Vec<Option<Result<(), String>>> = vec![None; total];
+        let mut completed = 0usize;
+        let mut stopped = None;
+        for (chunk_idx, chunk) in ids.chunks(CODEX_BATCH).enumerate() {
+            let offset = chunk_idx * CODEX_BATCH;
+            let batch: Vec<serde_json::Value> = chunk
+                .iter()
+                .map(|id| serde_json::json!({ "threadId": id }))
+                .collect();
+            let status = server.call_batch("thread/delete", &batch, |local, outcome| {
+                results[offset + local] = Some(outcome.map(|_| ()));
+                completed += 1;
+                on_progress(completed, total, chunk[local]);
+            });
+            // A dead or hung server would fail every later batch too; stop asking it.
+            if let Err(message) = status {
+                stopped = Some(message);
+                break;
+            }
+        }
+        let unanswered = stopped.unwrap_or_else(|| "Codex did not answer.".to_owned());
         Ok::<_, String>(
-            ids.iter()
-                .map(|id| {
-                    server
-                        .call("thread/delete", serde_json::json!({ "threadId": id }))
-                        .map(|_| ())
-                })
-                .collect::<Vec<_>>(),
+            results
+                .into_iter()
+                .map(|result| result.unwrap_or_else(|| Err(unanswered.clone())))
+                .collect(),
         )
     })();
     drop(server);
@@ -704,6 +765,58 @@ impl<'a> Server<'a> {
             }
             return Ok(message.get("result").cloned().unwrap_or_default());
         }
+    }
+
+    /// Writes every request before reading any answer, then reports each answer through
+    /// `on_answer` with the request's index. `Err` means the server stopped answering: the
+    /// requests not yet reported got no answer and may or may not have run.
+    fn call_batch(
+        &mut self,
+        method: &str,
+        params_list: &[serde_json::Value],
+        mut on_answer: impl FnMut(usize, Result<serde_json::Value, String>),
+    ) -> Result<(), String> {
+        let mut pending = HashMap::with_capacity(params_list.len());
+        for params in params_list {
+            self.next += 1;
+            pending.insert(self.next, pending.len());
+            let message = serde_json::json!({ "id": self.next, "method": method, "params": params });
+            let stdin = self.stdin.as_mut().ok_or("Codex closed its input.")?;
+            writeln!(stdin, "{message}").map_err(|_| "Codex stopped responding.".to_owned())?;
+        }
+        self.stdin
+            .as_mut()
+            .ok_or("Codex closed its input.")?
+            .flush()
+            .map_err(|_| "Codex stopped responding.".to_owned())?;
+        while !pending.is_empty() {
+            let line = self
+                .lines
+                .recv_timeout(CALL_TIMEOUT)
+                .map_err(|_| "Codex did not answer in time.".to_owned())?;
+            let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            let Some(index) = message
+                .get("id")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|id| pending.remove(&id))
+            else {
+                continue;
+            };
+            let outcome = match message.get("error") {
+                Some(error) => Err(format!(
+                    "Codex refused: {}",
+                    error
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("unknown error")
+                )),
+                None => Ok(message.get("result").cloned().unwrap_or_default()),
+            };
+            on_answer(index, outcome);
+        }
+        Ok(())
     }
 }
 
@@ -986,7 +1099,7 @@ mod tests {
         let codex = find_codex(&std::env::var_os("HOME").map(PathBuf::from).unwrap()).unwrap();
 
         back_up(home.path(), staging.path(), &entry, Provider::Codex).unwrap();
-        let outcome = codex_delete(&codex, home.path(), &[id]);
+        let outcome = codex_delete(&codex, home.path(), &[id], &mut |_, _, _| {});
         assert!(matches!(outcome.as_slice(), [Ok(())]), "{outcome:?}");
         gone(home.path(), &entry, &["sessions"]).unwrap();
         assert!(staging.path().join("codex").join(&relative).is_file());
@@ -995,6 +1108,7 @@ mod tests {
             &codex,
             home.path(),
             &["019aa000-1111-7222-8333-000000000000"],
+            &mut |_, _, _| {},
         );
         assert!(missing[0].is_err(), "{missing:?}");
     }
@@ -1049,7 +1163,7 @@ mod tests {
             back_up(home.path(), staging.path(), entry, Provider::Codex).unwrap();
         }
         let ids: Vec<&str> = cases.iter().map(|(id, _, _)| *id).collect();
-        let outcome = codex_delete(&codex, home.path(), &ids);
+        let outcome = codex_delete(&codex, home.path(), &ids, &mut |_, _, _| {});
         assert!(outcome.iter().all(Result::is_ok), "{outcome:?}");
         for entry in &entries {
             gone(home.path(), entry, &["sessions", "archived_sessions"]).unwrap();
@@ -1239,7 +1353,7 @@ mod tests {
             app_data_dir: Some("antigravity".into()),
             scanned_at: now_secs() + 10,
         };
-        let (done, failed) = delete_backed_up(&job, staging.path()).unwrap();
+        let (done, failed) = delete_backed_up(&job, staging.path(), &mut |_, _, _| {}).unwrap();
         assert!(done.is_empty());
         assert_eq!(failed.len(), 1);
         let staged = staging.path().join("antigravity");

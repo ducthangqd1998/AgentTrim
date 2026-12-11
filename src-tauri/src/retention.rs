@@ -210,6 +210,15 @@ pub struct ProjectShare {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct EntryPreview {
+    conversation_id: String,
+    modified_at: Option<i64>,
+    #[serde(serialize_with = "decimal_bytes")]
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Plan {
     provider: Provider,
     count: usize,
@@ -217,6 +226,8 @@ pub struct Plan {
     bytes: u64,
     /// Affected projects, largest first.
     projects: Vec<ProjectShare>,
+    /// Selected conversations (populated when reviewing a single project), largest first.
+    entries: Vec<EntryPreview>,
     over_cap: bool,
     /// Why the rule cannot be applied now.
     blocker: Option<String>,
@@ -249,9 +260,15 @@ pub async fn plan_retention(
     app: AppHandle,
     scan_id: u64,
     provider: Provider,
+    project: Option<String>,
 ) -> Result<Plan, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (scan, selected) = selected(&app, scan_id, provider)?;
+        let (scan, mut selected) = selected(&app, scan_id, provider)?;
+        if let Some(ref path) = project {
+            selected
+                .entries
+                .retain(|entry| entry.project.as_deref() == Some(path.as_str()));
+        }
         let mut projects = BTreeMap::<Option<String>, (usize, u64)>::new();
         for entry in &selected.entries {
             let share = projects.entry(entry.project.clone()).or_default();
@@ -288,11 +305,26 @@ pub async fn plan_retention(
                 .and_then(|source| claude_cleanup_days(&source.root)),
             _ => None,
         };
+        let mut entries = if project.is_some() {
+            selected
+                .entries
+                .iter()
+                .map(|entry| EntryPreview {
+                    conversation_id: entry.conversation_id.clone(),
+                    modified_at: entry.modified_at,
+                    bytes: entry.bytes,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        entries.sort_by_key(|entry| std::cmp::Reverse(entry.bytes));
         Ok(Plan {
             provider,
             count: selected.entries.len(),
             bytes: selected.entries.iter().map(|entry| entry.bytes).sum(),
             projects,
+            entries,
             over_cap: selected.over_cap,
             blocker,
             provider_age_days,
@@ -307,9 +339,15 @@ pub async fn run_retention(
     app: AppHandle,
     scan_id: u64,
     provider: Provider,
+    project: Option<String>,
 ) -> Result<Report, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let (scan, selected) = selected(&app, scan_id, provider)?;
+        let (scan, mut selected) = selected(&app, scan_id, provider)?;
+        if let Some(ref path) = project {
+            selected
+                .entries
+                .retain(|entry| entry.project.as_deref() == Some(path.as_str()));
+        }
         if selected.entries.is_empty() {
             return Err("Nothing matches the cleanup rule.".into());
         }

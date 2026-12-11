@@ -221,13 +221,15 @@ impl Snapshot {
             group.count += 1;
             group.modified_at = group.modified_at.max(entry.modified_at);
         }
-        // Informational codes describe labels or deliberately skipped names, not missing bytes.
+        // Informational codes describe labels or deliberately skipped paths, not missing bytes.
         let partial = inventory.sources.iter().any(|source| {
             !source.recognized
                 || source.issues.keys().any(|code| {
                     !matches!(
                         code.as_str(),
-                        "unavailableProjectMetadata" | "skippedSensitiveName"
+                        "unavailableProjectMetadata"
+                            | "skippedSensitiveName"
+                            | "skippedLinkOrMount"
                     )
                 })
         });

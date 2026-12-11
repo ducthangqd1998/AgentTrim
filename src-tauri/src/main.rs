@@ -14,6 +14,13 @@ use settings::{
 use tauri::Manager;
 
 fn main() -> tauri::Result<()> {
+    // WebKitGTK's DMABUF renderer can blur or double-composite rows on Ubuntu Wayland.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: Called at the very start of main() before spawning any threads.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {

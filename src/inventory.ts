@@ -1,4 +1,5 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export type Provider = "codex" | "antigravity" | "claude";
 export type Theme = "system" | "light" | "dark";
@@ -343,11 +344,30 @@ export function samplePage(group: Group): Page {
 }
 
 /** Conversations a provider's rule would delete now. */
+export type EntryPreview = {
+  conversationId: string;
+  modifiedAt: number | null;
+  bytes: string;
+};
+export type CleanupProgress = {
+  done: number;
+  total: number;
+  currentId: string;
+};
+export const listenCleanupProgress = (
+  handler: (progress: CleanupProgress) => void,
+) =>
+  desktop
+    ? listen<CleanupProgress>("cleanup:progress", (event) =>
+        handler(event.payload),
+      )
+    : Promise.resolve(() => {});
 export type RetentionPlan = {
   provider: Provider;
   count: number;
   bytes: string;
   projects: { project: string | null; count: number; bytes: string }[];
+  entries: EntryPreview[];
   /** The safeguards keep the provider above its size limit. */
   overCap: boolean;
   blocker: string | null;
@@ -360,10 +380,26 @@ export const saveRetention = (provider: Provider, policy: Policy) =>
   invoke<Settings>("save_retention", { provider, policy });
 export const saveProjectRule = (project: string, rule: ProjectRule | null) =>
   invoke<Settings>("save_project_rule", { project, rule });
-export const planRetention = (scanId: number, provider: Provider) =>
-  invoke<RetentionPlan>("plan_retention", { scanId, provider });
-export const runRetention = (scanId: number, provider: Provider) =>
-  invoke<CleanupReport>("run_retention", { scanId, provider });
+export const planRetention = (
+  scanId: number,
+  provider: Provider,
+  project?: string | null,
+) =>
+  invoke<RetentionPlan>("plan_retention", {
+    scanId,
+    provider,
+    project: project ?? null,
+  });
+export const runRetention = (
+  scanId: number,
+  provider: Provider,
+  project?: string | null,
+) =>
+  invoke<CleanupReport>("run_retention", {
+    scanId,
+    provider,
+    project: project ?? null,
+  });
 export type AutoReport = AutoSummary & {
   at: number;
   firstFailure: string | null;

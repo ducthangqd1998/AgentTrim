@@ -20,6 +20,7 @@
     "allow-save-project-rule",
     "allow-save-automation",
     "allow-run-auto-cleanup",
+    "core:event:default",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize"
   ]

@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 builds installers for macOS, Windows, and Linux and attaches
+# Pushing a tag such as v0.2.0 builds installers for macOS, Windows, and Linux and attaches
 # them to a GitHub release for that tag. The tag must match the version in tauri.conf.json.
 on:
   push:
@@ -46,7 +46,7 @@ jobs:
           # Take the id from the response: a release listing can lag behind a new draft.
           id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="$GITHUB_REF_NAME" -f name="AgentTrim $GITHUB_REF_NAME" \
-            -f body="$(cat notes.md)" -F draft=true -F prerelease=true --jq .id)
+            -f body="$(cat notes.md)" -F draft=true -F prerelease=false --jq .id)
           if [ -z "$id" ]; then
             echo "::error::Could not create the release for $GITHUB_REF_NAME"
             exit 1
@@ -110,4 +110,4 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest

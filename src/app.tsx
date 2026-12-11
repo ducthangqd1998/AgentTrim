@@ -1250,9 +1250,12 @@ export function App() {
                 <div class="section-bar">
                   <h2>Projects</h2>
                   <span class="section-meta">
-                    {filteredGroups.length === report.groups.length
-                      ? `${report.groups.length} projects · ${report.count.toLocaleString()} ${report.count === 1 ? "conversation" : "conversations"}`
-                      : `Showing ${filteredGroups.length} of ${report.groups.length} projects`}
+                    {provider !== "all" &&
+                    !report.groups.some((item) => item.provider === provider)
+                      ? "Empty"
+                      : filteredGroups.length === report.groups.length
+                        ? `${report.groups.length} projects · ${report.count.toLocaleString()} ${report.count === 1 ? "conversation" : "conversations"}`
+                        : `Showing ${filteredGroups.length} of ${report.groups.length} projects`}
                   </span>
                 </div>
 
@@ -1262,6 +1265,16 @@ export function App() {
                   label={label}
                   sort={sort}
                   open={setGroup}
+                  emptyProvider={
+                    provider !== "all" &&
+                    !report.groups.some((item) => item.provider === provider)
+                      ? provider
+                      : undefined
+                  }
+                  filters={[
+                    ...(provider !== "all" ? [providerNames[provider]] : []),
+                    ...(search.trim() ? [`“${search.trim()}”`] : []),
+                  ]}
                   clear={
                     search || provider !== "all"
                       ? () => {
@@ -1514,6 +1527,8 @@ function ProjectTable({
   sort,
   open,
   clear,
+  filters,
+  emptyProvider,
 }: {
   groups: Group[];
   totalBytes: bigint;
@@ -1521,23 +1536,53 @@ function ProjectTable({
   sort: Sort;
   open: (group: Group) => void;
   clear?: () => void;
+  /** What is narrowing the list, so an empty result says why. */
+  filters?: string[];
+  /** Set when the chosen provider has no conversations at all, so the list is empty, not filtered. */
+  emptyProvider?: Provider;
 }) {
-  if (!groups.length)
+  if (!groups.length) {
+    const none = !!emptyProvider;
     return (
-      <div class="empty-list">
-        <FolderOpen size={20} aria-hidden="true" />
+      <div class="empty-state">
+        <div class="empty-art" aria-hidden="true">
+          {emptyProvider ? (
+            <ProviderIcon provider={emptyProvider} size={36} />
+          ) : clear ? (
+            <Search size={22} />
+          ) : (
+            <FolderOpen size={22} />
+          )}
+        </div>
+        <h3>
+          {emptyProvider
+            ? `${providerNames[emptyProvider]} is empty`
+            : clear
+              ? "No matching projects"
+              : "Nothing to show yet"}
+        </h3>
         <p>
-          {clear
-            ? "No projects match the current filters."
-            : "No conversations found in the scanned storage."}
+          {emptyProvider
+            ? "No conversations were found in this source. Rescan to refresh it."
+            : clear
+              ? "Try a different search, or remove the filters below."
+              : "No conversations were found in the scanned storage."}
         </p>
+        {!none && clear && filters && filters.length > 0 && (
+          <ul class="filter-chips" aria-label="Active filters">
+            {filters.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        )}
         {clear && (
           <button class="tb-btn" onClick={clear}>
-            Clear filters
+            {none ? "Show all providers" : "Clear filters"}
           </button>
         )}
       </div>
     );
+  }
 
   return (
     <div class="project-table" role="table" aria-label="Projects">

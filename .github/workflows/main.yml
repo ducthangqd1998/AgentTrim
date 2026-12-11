@@ -11,9 +11,9 @@ on:
       - "LICENSE"
       - ".github/ISSUE_TEMPLATE/**"
 
-# Runs are not cancelled: every commit on main keeps its own result.
+# Key by commit SHA so rapid merges never drop a commit's scanner run.
 concurrency:
-  group: main
+  group: main-${{ github.sha }}
   cancel-in-progress: false
 
 permissions:

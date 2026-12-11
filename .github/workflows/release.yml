@@ -1,7 +1,8 @@
 name: Release
 
-# Pushing a tag such as v0.2.0 builds installers for macOS, Windows, and Linux and attaches
-# them to a GitHub release for that tag. The tag must match the version in tauri.conf.json.
+# Pushing a tag such as v0.2.0 tests the tagged commit on every OS, then builds installers for
+# macOS, Windows, and Linux and attaches them to a GitHub release for that tag. The tag must
+# match the version in tauri.conf.json. See ci.yml for how the workflows divide.
 on:
   push:
     tags: ["v*"]
@@ -14,10 +15,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  create:
+  version:
     runs-on: ubuntu-24.04
-    outputs:
-      release_id: ${{ steps.release.outputs.id }}
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -28,6 +29,27 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME does not match version $version in tauri.conf.json"
             exit 1
           fi
+
+  # Nothing is released until the tagged commit passes every check, whatever ran before.
+  checks:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
+
+  scanner:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/scanner.yml
+
+  create:
+    needs: [checks, scanner]
+    runs-on: ubuntu-24.04
+    outputs:
+      release_id: ${{ steps.release.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Create a draft release
         id: release

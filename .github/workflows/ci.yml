@@ -1,58 +1,31 @@
 name: CI
 
-# Tests run on main and on pull requests into it. Installers are built only for release tags,
-# by release.yml.
+# Pull requests into main: the gate before a merge, on Linux only (checks.yml). Each event
+# runs its own checks and none repeats another's:
+#
+#   pull request into main   ci.yml       Linux: UI build, rustfmt, clippy, tests
+#   push to main (a merge)   main.yml     macOS and Windows: the scanner
+#   tag v*                   release.yml  everything above on the tagged commit, then installers
+#
+# Pushing to any other branch runs nothing: open a pull request to get CI. Changes that only
+# touch documentation skip it.
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".github/ISSUE_TEMPLATE/**"
+
+# A newer push to the same pull request replaces the run in progress.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  linux:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Tauri Linux prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
-
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-      - run: cargo fmt --all --check --manifest-path src-tauri/Cargo.toml
-      - run: cargo clippy --workspace --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
-      - run: cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
-
-  scanner:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-      - run: cargo clippy -p agenttrim-scanner --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
-      - run: cargo test -p agenttrim-scanner --locked --manifest-path src-tauri/Cargo.toml
+  checks:
+    uses: ./.github/workflows/checks.yml

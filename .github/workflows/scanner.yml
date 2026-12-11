@@ -1,0 +1,27 @@
+name: Scanner
+
+# The filesystem scanner on macOS and Windows, where its confinement uses different system
+# calls than on Linux. Reusable: main.yml runs it after a merge, release.yml before a release.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  scanner:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: cargo clippy -p agenttrim-scanner --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
+      - run: cargo test -p agenttrim-scanner --locked --manifest-path src-tauri/Cargo.toml

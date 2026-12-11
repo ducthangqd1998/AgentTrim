@@ -45,6 +45,7 @@ import {
   groupLabels,
   shortPath,
   listEntries,
+  listenCleanupProgress,
   pickSource,
   planCleanup,
   planRetention,
@@ -68,6 +69,7 @@ import type {
   Automation,
   Schedule,
   CleanupPlan,
+  CleanupProgress,
   CleanupReport,
   CleanupSelection,
   Coverage,
@@ -89,12 +91,10 @@ import type {
 const issues: Record<string, string> = {
   missingPath: "Folder missing or changed",
   permissionDenied: "Permission denied",
-  skippedLinkOrMount: "Link or mount skipped",
   unsafeOrUnsupportedRoot: "Folder path is not supported",
   unsupportedLayout: "Storage layout was not recognized",
   unsupportedPlatform: "Scanning is not supported on this OS",
   skippedSpecialFile: "Special file skipped",
-  skippedSensitiveName: "Credential or config file not counted",
   depthLimit: "Directory depth limit reached",
   entryLimit: "Scan entry limit reached",
   ioError: "Filesystem error",
@@ -176,6 +176,7 @@ function Dropdown<T extends string>({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [dropUp, setDropUp] = useState(false);
   const [activeIndex, setActiveIndex] = useState(() =>
     Math.max(
       0,
@@ -209,6 +210,14 @@ function Dropdown<T extends string>({
   }, [open]);
 
   function openMenu() {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const spaceBelow = window.innerHeight - rect.bottom - 36;
+      const estimatedHeight = Math.min(options.length * 28 + 16, 260);
+      setDropUp(spaceBelow < estimatedHeight && rect.top > spaceBelow);
+    } else {
+      setDropUp(false);
+    }
     const idx = options.findIndex((opt) => opt.value === value);
     setActiveIndex(idx >= 0 ? idx : 0);
     setOpen(true);
@@ -281,7 +290,7 @@ function Dropdown<T extends string>({
       {open && (
         <ul
           id={listId}
-          class={`dropdown-menu ${align === "right" ? "align-right" : ""}`}
+          class={`dropdown-menu${align === "right" ? " align-right" : ""}${dropUp ? " drop-up" : ""}`}
           role="listbox"
           aria-label={label}
         >
@@ -389,7 +398,10 @@ export function App() {
   const [provider, setProvider] = useState<Provider | "all">("all");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>("size");
-  const [ruleDialog, setRuleDialog] = useState<Provider | null>(null);
+  const [ruleDialog, setRuleDialog] = useState<{
+    provider: Provider;
+    project?: string;
+  } | null>(null);
   const policyOf = (id: Provider): Policy =>
     settings.retention?.[id] ?? emptyPolicy;
   async function savePolicy(id: Provider, policy: Policy) {
@@ -797,7 +809,7 @@ export function App() {
                   <span>Projects</span>
                 </button>
                 {projectsOpen &&
-                  sortedBySize.slice(0, 10).map((item, idx) => {
+                  sortedBySize.map((item) => {
                     const key = groupKey(item);
                     const active =
                       view === "projects" && group && groupKey(group) === key;
@@ -877,10 +889,15 @@ export function App() {
                     ref={searchInput}
                     aria-label="Find projects"
                     aria-keyshortcuts={`${modAria}+F`}
-                    placeholder={`Search  ${modKey}F`}
+                    placeholder="Search…"
                     value={search}
                     onInput={(event) => setSearch(event.currentTarget.value)}
                   />
+                  {!search && (
+                    <kbd class="search-kbd" aria-hidden="true">
+                      {modKey}F
+                    </kbd>
+                  )}
                   {search && (
                     <button
                       type="button"
@@ -1077,7 +1094,7 @@ export function App() {
                 </ul>
                 <p class="settings-footnote">
                   {desktop
-                    ? "AgentTrim reads included folders without changing them. Exclusions are paths inside the folder, one per line."
+                    ? "Read-only scans. Exclusions match paths inside each folder."
                     : "Open the desktop app to change folders or start a scan."}
                 </p>
                 {desktop && (
@@ -1086,8 +1103,7 @@ export function App() {
                       <span class="setting-copy">
                         <strong>Scan automatically</strong>
                         <span class="muted-caption">
-                          When AgentTrim opens, and when you return to it after
-                          15 minutes. The last results show while it scans.
+                          On launch, and when returning after 15 minutes.
                         </span>
                       </span>
                       <input
@@ -1127,7 +1143,9 @@ export function App() {
                             : null
                         }
                         onChange={(policy) => savePolicy(source.provider, policy)}
-                        onReview={() => setRuleDialog(source.provider)}
+                        onReview={() =>
+                          setRuleDialog({ provider: source.provider })
+                        }
                       />
                     ))}
                     <ProjectRulesRow
@@ -1142,32 +1160,17 @@ export function App() {
                           source.enabled &&
                           (projectAges || isActive(policyOf(source.provider))),
                       )}
-                      onChange={async (schedule, lowSpaceGib) =>
-                        setSettings(await saveAutomation(schedule, lowSpaceGib))
-                      }
+                      onChange={async (schedule, lowSpaceGib) => {
+                        setSettings(await saveAutomation(schedule, lowSpaceGib));
+                        if (schedule !== "off") void autoTick.current();
+                      }}
                     />
                   </ul>
                   <p class="settings-footnote">
-                    The {KEEP_NEWEST} newest conversations of each project,
-                    anything changed in the last day, and projects you keep are
-                    never deleted. To keep a project or give it its own age,
-                    open it and choose its cleanup. Every deletion leaves a
-                    backup in the Trash.
+                    Keeps the {KEEP_NEWEST} newest per project and anything from
+                    the last 24h. Deletions go to Trash.
                   </p>
                 </section>
-              )}
-              {ruleDialog && snapshot && (
-                <RetentionDialog
-                  provider={ruleDialog}
-                  policy={policyOf(ruleDialog)}
-                  projectAges={projectAges}
-                  scanId={snapshot.scanId}
-                  onClose={() => setRuleDialog(null)}
-                  onDone={(result) => {
-                    setRuleDialog(null);
-                    void scan(cleanupNotice(result));
-                  }}
-                />
               )}
             </div>
           ) : group && report ? (
@@ -1191,9 +1194,19 @@ export function App() {
                   ? null
                   : (projectRules[group.project] ?? null)
               }
+              inheritedPolicy={policyOf(group.provider)}
               onRuleChange={
                 desktop && !demo && group.project !== null
                   ? (rule) => saveRule(group.project as string, rule)
+                  : undefined
+              }
+              onReviewRule={
+                desktop && !demo && !report.restored && group.project !== null
+                  ? () =>
+                      setRuleDialog({
+                        provider: group.provider,
+                        project: group.project as string,
+                      })
                   : undefined
               }
             />
@@ -1343,6 +1356,18 @@ export function App() {
                 : "Local · Read-only scans"}
           </span>
         </footer>
+        {ruleDialog && snapshot && (
+          <RetentionDialog
+            provider={ruleDialog.provider}
+            project={ruleDialog.project}
+            scanId={snapshot.scanId}
+            onClose={() => setRuleDialog(null)}
+            onDone={(result) => {
+              setRuleDialog(null);
+              void scan(cleanupNotice(result));
+            }}
+          />
+        )}
       </main>
     </div>
   );
@@ -1595,7 +1620,9 @@ function ProjectDetail({
   busy,
   onCleaned,
   rule,
+  inheritedPolicy,
   onRuleChange,
+  onReviewRule,
 }: {
   group: Group;
   label: string;
@@ -1607,8 +1634,12 @@ function ProjectDetail({
   onCleaned: (report: CleanupReport) => void;
   /** The project's own cleanup rule; null when its provider's rule applies. */
   rule: ProjectRule | null;
+  /** The provider's policy, shown on "Follow rules" so the inherited limit is visible. */
+  inheritedPolicy: Policy;
   /** Absent when the project cannot have a rule: no path, or no desktop app. */
   onRuleChange?: (rule: ProjectRule | null) => Promise<void>;
+  /** Opens the provider's rule review dialog so the user can apply the rule now. */
+  onReviewRule?: () => void;
 }) {
   const [sort, setSort] = useState<Sort>("size");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -1711,7 +1742,7 @@ function ProjectDetail({
               <Dropdown
                 label="Cleanup rules for this project"
                 value={ruleValue(rule)}
-                options={projectRuleOptions}
+                options={projectOptionsWithPolicy(inheritedPolicy)}
                 align="right"
                 onChange={(value) =>
                   void onRuleChange(parseRuleValue(value)).catch((failure) =>
@@ -1719,6 +1750,19 @@ function ProjectDetail({
                   )
                 }
               />
+              {onReviewRule &&
+                (rule?.kind === "maxAge" ||
+                  (rule === null && isActive(inheritedPolicy))) && (
+                <button
+                  type="button"
+                  class="tb-btn"
+                  disabled={busy !== null}
+                  title={busy ?? "Review and apply cleanup rules"}
+                  onClick={onReviewRule}
+                >
+                  Review…
+                </button>
+              )}
             </span>
           )}
           <Dropdown
@@ -1959,73 +2003,95 @@ function ProjectDetail({
   );
 }
 
+function shortFailureReason(reason: string) {
+  return reason
+    .replace(/^Codex refused:\s*/i, "")
+    .replace(
+      /\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+      "$1…",
+    );
+}
+
 function autoNotice(result: AutoReport) {
   const parts: string[] = [];
   if (result.deleted > 0)
     parts.push(
-      `Automatic cleanup deleted ${result.deleted.toLocaleString()} ${result.deleted === 1 ? "conversation" : "conversations"} (${formatSize(String(result.bytes))}).`,
+      `Auto-deleted ${result.deleted.toLocaleString()} ${result.deleted === 1 ? "conversation" : "conversations"} (${formatSize(String(result.bytes))})`,
       result.backups.some((backup) => backup.kind === "folder")
-        ? "A backup could not go to the Trash and stays in AgentTrim's data folder."
-        : "A backup is in the Trash.",
+        ? "Backup in app data folder"
+        : "Backup in Trash",
     );
   if (result.failed > 0)
     parts.push(
-      `${result.failed.toLocaleString()} not deleted${result.firstFailure ? `: ${result.firstFailure}` : "."}`,
+      `${result.failed.toLocaleString()} failed${result.firstFailure ? ` (${shortFailureReason(result.firstFailure)})` : ""}`,
     );
   for (const skip of result.skipped)
     parts.push(`Skipped ${providerNames[skip.provider]}: ${skip.reason}`);
   return {
-    text: parts.join(" "),
+    text: parts.join(" · "),
     error: result.failed > 0 || result.skipped.length > 0,
   };
 }
 
 function cleanupNotice(result: CleanupReport) {
   const parts = [
-    `Deleted ${result.deleted.toLocaleString()} ${result.deleted === 1 ? "conversation" : "conversations"} (${formatSize(result.bytes)}).`,
+    `Deleted ${result.deleted.toLocaleString()} ${result.deleted === 1 ? "conversation" : "conversations"} (${formatSize(result.bytes)})`,
   ];
-  if (result.backup?.kind === "trash")
-    parts.push(
-      `A backup is in the Trash as “${result.backup.name}”. Empty the Trash to free the space.`,
-    );
+  if (result.backup?.kind === "trash") parts.push("Backup in Trash");
   else if (result.backup?.kind === "folder")
-    parts.push(`The backup could not go to the Trash and is in ${result.backup.path}.`);
+    parts.push(`Backup at ${result.backup.path}`);
   if (result.failed.length)
     parts.push(
-      `${result.failed.length.toLocaleString()} not deleted: ${result.failed[0].reason}`,
+      `${result.failed.length.toLocaleString()} failed (${shortFailureReason(result.failed[0].reason)})`,
     );
-  return { text: parts.join(" "), error: result.failed.length > 0 };
+  return { text: parts.join(" · "), error: result.failed.length > 0 };
 }
 
-/** How each provider's conversations are deleted, and how to undo it. */
-function CleanupHow({ provider }: { provider: Provider }) {
+function useCleanupProgress(running: boolean) {
+  const [progress, setProgress] = useState<CleanupProgress | null>(null);
+  useEffect(() => {
+    if (!running) {
+      setProgress(null);
+      return;
+    }
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listenCleanupProgress((next) => {
+      if (active) setProgress(next);
+    }).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [running]);
+  return progress;
+}
+
+function CleanupProgressBar({ progress }: { progress: CleanupProgress }) {
+  const pct = Math.round((progress.done / Math.max(progress.total, 1)) * 100);
   return (
-    <>
-      {provider === "codex" ? (
-        <li>
-          Codex deletes each conversation with its own delete command, so it
-          disappears from Codex too.
-        </li>
-      ) : provider === "claude" ? (
-        <li>
-          Each session's transcript, subagents, tool results, and file history
-          move to the Trash, so it no longer appears in{" "}
-          <code>claude --resume</code>. Sessions open in Claude Code are
-          skipped.
-        </li>
-      ) : (
-        <li>
-          Antigravity deletes each conversation with{" "}
-          <code>agy conversations clean</code>, so it disappears from
-          Antigravity too. Its <code>brain/</code> artifacts move to the Trash.
-        </li>
-      )}
-      <li>
-        {provider === "claude"
-          ? "To undo, put them back in the source folder."
-          : "A backup copy of the files goes to the Trash first. To undo, put them back in the source folder."}
-      </li>
-    </>
+    <div class="sheet-progress" aria-live="polite">
+      <div class="sheet-progress-track">
+        <div class="sheet-progress-fill" style={{ width: `${pct}%` }} />
+      </div>
+      <div class="sheet-progress-label">
+        <span>
+          {progress.currentId ? (
+            <>
+              Deleting <code>{progress.currentId.slice(0, 8)}</code>
+            </>
+          ) : (
+            "Backing up…"
+          )}
+        </span>
+        <span>
+          {progress.done.toLocaleString()} / {progress.total.toLocaleString()}
+        </span>
+      </div>
+    </div>
   );
 }
 
@@ -2045,6 +2111,7 @@ function CleanupDialog({
   const [plan, setPlan] = useState<CleanupPlan | null>(null);
   const [error, setError] = useState("");
   const [running, setRunning] = useState(false);
+  const progress = useCleanupProgress(running);
 
   useEffect(() => {
     dialog.current?.showModal();
@@ -2081,27 +2148,34 @@ function CleanupDialog({
         if (!running) onClose();
       }}
     >
-      <div class="sheet-icon" aria-hidden="true">
-        <Trash2 size={22} />
+      <div class="sheet-head">
+        <div class="sheet-icon" aria-hidden="true">
+          <Trash2 size={18} />
+        </div>
+        <div>
+          <h2 id={titleId}>
+            {plan
+              ? `Delete ${count.toLocaleString()} ${noun}?`
+              : "Preparing cleanup…"}
+          </h2>
+          {plan && (
+            <p class="sheet-sub">
+              <strong>{formatSize(plan.bytes)}</strong> · {provider} · {label}
+            </p>
+          )}
+        </div>
       </div>
-      <h2 id={titleId}>
-        {plan
-          ? `Delete ${count.toLocaleString()} ${provider} ${noun}?`
-          : "Preparing cleanup…"}
-      </h2>
       {plan && (
-        <>
-          <p>
-            {selection.conversationIds
-              ? `From ${label}. `
-              : `Every conversation in ${label}. `}
-            Frees about <strong>{formatSize(plan.bytes)}</strong> once you empty
-            the Trash.
-          </p>
-          <ul class="sheet-list">
-            <CleanupHow provider={selection.provider} />
-          </ul>
-        </>
+        <p class="sheet-note">
+          {selection.provider === "claude"
+            ? "Moves session files to Trash; open sessions are skipped."
+            : "Backup goes to Trash."}
+        </p>
+      )}
+      {running && (
+        <CleanupProgressBar
+          progress={progress ?? { done: 0, total: count, currentId: "" }}
+        />
       )}
       {plan?.blocker && (
         <p class="sheet-alert" role="alert">
@@ -2164,25 +2238,6 @@ const sizeOptions: readonly SelectOption<string>[] = [
 const isActive = (policy: Policy) =>
   policy.maxAgeDays !== null || policy.maxMib !== null;
 
-/** What a rule does, in words: "not modified in 30 days, then the oldest until … 5 GiB". */
-function describeRule(
-  policy: Policy,
-  provider: Provider,
-  projectAges: boolean,
-) {
-  const parts: string[] = [];
-  if (policy.maxAgeDays !== null)
-    parts.push(
-      `not modified in ${ageLabel(policy.maxAgeDays)}${projectAges ? " or their project's own age" : ""}`,
-    );
-  else if (projectAges) parts.push("past their project's own age");
-  if (policy.maxMib !== null)
-    parts.push(
-      `${parts.length ? "then " : ""}the oldest until ${providerNames[provider]} uses at most ${sizeLabel(policy.maxMib)}`,
-    );
-  return parts.join(", ");
-}
-
 /** A project rule as a dropdown value: "rules", "keep", or "age:30". */
 const ruleValue = (rule: ProjectRule | null) =>
   !rule ? "rules" : rule.kind === "keep" ? "keep" : `age:${rule.days}`;
@@ -2200,6 +2255,18 @@ const projectRuleOptions: readonly SelectOption<string>[] = [
     label: `Delete after ${ageLabel(days)}`,
   })),
 ];
+function projectOptionsWithPolicy(
+  policy: Policy,
+): readonly SelectOption<string>[] {
+  const parts: string[] = [];
+  if (policy.maxAgeDays !== null) parts.push(ageLabel(policy.maxAgeDays));
+  if (policy.maxMib !== null) parts.push(sizeLabel(policy.maxMib));
+  const inherited = parts.length ? parts.join(", ") : "Off";
+  return [
+    { value: "rules", label: `Follow rules (${inherited})` },
+    ...projectRuleOptions.slice(1),
+  ];
+}
 
 /** Projects with their own rule, with a way to return each to its provider's rule. */
 function ProjectRulesRow({
@@ -2253,9 +2320,7 @@ function ProjectRulesRow({
         <div class="source-copy">
           <strong>Project exceptions</strong>
           <span class="rule-preview">
-            {entries.length
-              ? `${parts.join(", ")}.`
-              : "None. Open a project to keep it or give it its own age."}
+            {entries.length ? `${parts.join(", ")}.` : "None."}
           </span>
         </div>
         {entries.length > 0 && (
@@ -2378,19 +2443,24 @@ function RuleRow({
 
   const active = isActive(policy);
   const name = providerNames[provider];
-  let preview: string;
-  if (!enabled) preview = "Include this source in scans to use a rule.";
-  else if (!active && !projectAges)
-    preview = "Off. Conversations stay until you delete them.";
-  else if (scanId === null) preview = "Scan to preview what this rule deletes.";
+  let preview = "";
+  if (!enabled) preview = "Source disabled.";
+  else if (!active && !projectAges) preview = "";
+  else if (scanId === null) preview = "Scan to preview.";
   else if (!plan) preview = "Checking…";
-  else if (!plan.count)
-    preview = active
-      ? "Nothing to delete now."
-      : "Off. Conversations stay until you delete them.";
+  else if (!plan.count) preview = active ? "Nothing to delete." : "";
   else
-    preview = `${active ? "Would delete" : "Off, but projects with their own age would delete"} ${plan.count.toLocaleString()} ${plan.count === 1 ? "conversation" : "conversations"} (${formatSize(plan.bytes)}) from ${plan.projects.length.toLocaleString()} ${plan.projects.length === 1 ? "project" : "projects"}.`;
+    preview = `${plan.count.toLocaleString()} ${plan.count === 1 ? "conversation" : "conversations"} · ${formatSize(plan.bytes)} · ${plan.projects.length.toLocaleString()} ${plan.projects.length === 1 ? "project" : "projects"}`;
   const ownAge = plan?.providerAgeDays ?? null;
+  const hasAction = !!(plan && plan.count > 0);
+  const inlineNote =
+    ownAge !== null
+      ? `Claude Code auto-deletes after ${ageLabel(ownAge)}${
+          policy.maxAgeDays !== null && policy.maxAgeDays >= ownAge
+            ? " (overrides this limit)"
+            : ""
+        }.`
+      : null;
   return (
     <li class="source-row rule-row">
       <div class="source-main rule-main">
@@ -2431,32 +2501,37 @@ function RuleRow({
           </span>
         </div>
       </div>
-      <div class="source-meta rule-meta">
-        <p class="rule-preview" aria-live="polite">
-          {saving ? "Saving…" : preview}
-          {plan && plan.overCap && policy.maxMib !== null && (
-            <> The conversations it keeps stay above the limit.</>
+      {(saving || preview || hasAction || inlineNote) && (
+        <div class={`source-meta rule-meta${hasAction ? " has-action" : ""}`}>
+          <p class="rule-preview" aria-live="polite">
+            {saving ? (
+              "Saving…"
+            ) : (
+              <>
+                {preview}
+                {plan && plan.overCap && policy.maxMib !== null && (
+                  <> · Protected conversations stay above the limit.</>
+                )}
+                {inlineNote && (
+                  <>
+                    {preview ? " · " : ""}
+                    {inlineNote}
+                  </>
+                )}
+              </>
+            )}
+          </p>
+          {hasAction && (
+            <button
+              type="button"
+              class="pill-btn"
+              disabled={saving}
+              onClick={onReview}
+            >
+              Review…
+            </button>
           )}
-        </p>
-        {plan && plan.count > 0 && (
-          <button
-            type="button"
-            class="pill-btn"
-            disabled={saving}
-            onClick={onReview}
-          >
-            Review…
-          </button>
-        )}
-      </div>
-      {ownAge !== null && (
-        <p class="rule-note">
-          Claude Code itself deletes sessions after {ageLabel(ownAge)} (
-          <code>cleanupPeriodDays</code>)
-          {policy.maxAgeDays !== null && policy.maxAgeDays >= ownAge
-            ? ", so this age limit has no effect."
-            : "."}
-        </p>
+        </div>
       )}
       {error && (
         <p class="feedback-error rule-note" role="alert">
@@ -2504,10 +2579,9 @@ function AutomationRow({
     }
   }
   const last = automation.lastResult;
-  let status: string;
-  if (automation.schedule === "off")
-    status = "Rules delete nothing until you review and apply one.";
-  else if (!hasRules) status = "Set a limit above for the schedule to do anything.";
+  let status = "";
+  if (automation.schedule === "off") status = "";
+  else if (!hasRules) status = "No active rules above.";
   else if (!automation.lastRun || !last) status = "Not run yet.";
   else {
     status = `Last run ${formatDate(automation.lastRun)}: ${
@@ -2554,11 +2628,13 @@ function AutomationRow({
           )}
         </div>
       </div>
-      <div class="source-meta rule-meta">
-        <p class="rule-preview" aria-live="polite">
-          {saving ? "Saving…" : status}
-        </p>
-      </div>
+      {(saving || status) && (
+        <div class="source-meta rule-meta">
+          <p class="rule-preview" aria-live="polite">
+            {saving ? "Saving…" : status}
+          </p>
+        </div>
+      )}
       {error && (
         <p class="feedback-error rule-note" role="alert">
           {error}
@@ -2570,15 +2646,13 @@ function AutomationRow({
 
 function RetentionDialog({
   provider,
-  policy,
-  projectAges,
+  project,
   scanId,
   onClose,
   onDone,
 }: {
   provider: Provider;
-  policy: Policy;
-  projectAges: boolean;
+  project?: string;
   scanId: number;
   onClose: () => void;
   onDone: (report: CleanupReport) => void;
@@ -2588,23 +2662,24 @@ function RetentionDialog({
   const [plan, setPlan] = useState<RetentionPlan | null>(null);
   const [error, setError] = useState("");
   const [running, setRunning] = useState(false);
+  const progress = useCleanupProgress(running);
 
   useEffect(() => {
     dialog.current?.showModal();
     let live = true;
-    planRetention(scanId, provider)
+    planRetention(scanId, provider, project)
       .then((next) => live && setPlan(next))
       .catch((failure) => live && setError(String(failure)));
     return () => {
       live = false;
     };
-  }, [scanId, provider]);
+  }, [scanId, provider, project]);
 
   async function confirm() {
     setRunning(true);
     setError("");
     try {
-      onDone(await runRetention(scanId, provider));
+      onDone(await runRetention(scanId, provider, project));
     } catch (failure) {
       setError(String(failure));
       setRunning(false);
@@ -2625,50 +2700,74 @@ function RetentionDialog({
         if (!running) onClose();
       }}
     >
-      <div class="sheet-icon" aria-hidden="true">
-        <Trash2 size={22} />
+      <div class="sheet-head">
+        <div class="sheet-icon" aria-hidden="true">
+          <Trash2 size={18} />
+        </div>
+        <div>
+          <h2 id={titleId}>
+            {plan
+              ? `Delete ${count.toLocaleString()} ${count === 1 ? "conversation" : "conversations"}?`
+              : "Checking rule…"}
+          </h2>
+          {plan && count > 0 && (
+            <p class="sheet-sub">
+              <strong>{formatSize(plan.bytes)}</strong> · {name}
+              {project ? ` · ${shortPath(project).split(/[\\/]/).pop()}` : ""}
+            </p>
+          )}
+        </div>
       </div>
-      <h2 id={titleId}>
-        {plan
-          ? `Delete ${count.toLocaleString()} ${name} ${count === 1 ? "conversation" : "conversations"}?`
-          : "Checking the rule…"}
-      </h2>
       {plan && count > 0 && (
         <>
-          <p>
-            Conversations {describeRule(policy, provider, projectAges)}. Frees
-            about{" "}
-            <strong>{formatSize(plan.bytes)}</strong> once you empty the
-            Trash.
+          {!project && shown.length > 0 && (
+            <ul class="sheet-projects" aria-label="Affected projects">
+              {shown.map((item) => (
+                <li key={item.project ?? ""}>
+                  <bdi class="sheet-project-name">
+                    {item.project ? shortPath(item.project) : "Unassigned"}
+                  </bdi>
+                  <span class="num">
+                    {item.count.toLocaleString()} · {formatSize(item.bytes)}
+                  </span>
+                </li>
+              ))}
+              {more > 0 && (
+                <li class="sheet-projects-more">
+                  and {more.toLocaleString()} more{" "}
+                  {more === 1 ? "project" : "projects"}
+                </li>
+              )}
+            </ul>
+          )}
+          {project && plan.entries.length > 0 && (
+            <ul class="sheet-entries" aria-label="Conversations to delete">
+              {plan.entries.map((item) => (
+                <li key={item.conversationId}>
+                  <span class="sheet-entry-id">
+                    {item.conversationId.slice(0, 8)}
+                  </span>
+                  <span class="sheet-entry-date">
+                    {item.modifiedAt ? formatDate(item.modifiedAt) : "Unknown"}
+                  </span>
+                  <span class="num">{formatSize(item.bytes)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p class="sheet-note">
+            Moves to Trash · Keeps {KEEP_NEWEST} newest per project & last 24h.
           </p>
-          <ul class="sheet-projects" aria-label="Affected projects">
-            {shown.map((item) => (
-              <li key={item.project ?? ""}>
-                <bdi class="sheet-project-name">
-                  {item.project ? shortPath(item.project) : "Unassigned"}
-                </bdi>
-                <span class="num">
-                  {item.count.toLocaleString()} · {formatSize(item.bytes)}
-                </span>
-              </li>
-            ))}
-            {more > 0 && (
-              <li class="sheet-projects-more">
-                and {more.toLocaleString()} more{" "}
-                {more === 1 ? "project" : "projects"}
-              </li>
-            )}
-          </ul>
-          <ul class="sheet-list">
-            <li>
-              Kept: projects you keep, the {KEEP_NEWEST} newest conversations
-              of each project, and anything changed in the last day.
-            </li>
-            <CleanupHow provider={provider} />
-          </ul>
         </>
       )}
-      {plan && count === 0 && <p>Nothing matches the rule now.</p>}
+      {running && (
+        <CleanupProgressBar
+          progress={progress ?? { done: 0, total: count, currentId: "" }}
+        />
+      )}
+      {plan && count === 0 && (
+        <p class="sheet-note">Nothing matches this rule now.</p>
+      )}
       {plan?.blocker && (
         <p class="sheet-alert" role="alert">
           <CircleAlert size={13} aria-hidden="true" />

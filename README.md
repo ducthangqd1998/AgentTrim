@@ -45,6 +45,7 @@ These are the checks CI runs. `pnpm build` also type-checks the UI. A few tests 
 | OpenAI Codex CLI | Plain and compressed rollouts in `sessions/` and `archived_sessions/` under `CODEX_HOME` or the default `~/.codex/`. | Group by the working directory recorded in a plain rollout header. |
 | Google Antigravity App | Experimental inventory of the conversation store `conversations/<id>.db` or `.pb` (measured from metadata, never opened) and the artifact folders `brain/<id>/` under `~/.gemini/antigravity/`. | Experimental: label a conversation with the first local folder in `workspace_uris` from `conversation_summaries.db`, copied into memory through the validated file handle. Rows still in the WAL, and conversations without a usable record, stay under **Unassigned**. |
 | Claude Code | Session transcripts `projects/<folder>/<id>.jsonl`, their subagent and tool-result folders `projects/<folder>/<id>/`, and file backups `file-history/<id>/` under `CLAUDE_CONFIG_DIR` or the default `~/.claude/`. Memory folders, settings, and the history file are not counted. | Group by the working directory in the first transcript record that has one. A transcript that cannot be read takes the label of another in the same folder. File backups without a transcript stay under **Unassigned**. |
+| Gemini CLI (read-only, off by default) | Session files `<project-hash>/chats/session-*.json` under `~/.gemini/tmp/`, measured from metadata and never opened. AgentTrim never deletes from this source, by hand or by rule. The layout comes from public documentation and is not yet verified against a real profile. | None: the project hash cannot be turned back into a path, so every session is **Unassigned**. |
 
 The scanner confines every read to the selected root on each OS. Linux uses `openat2` to refuse links and mount crossings. macOS opens each component relative to its parent with `O_NOFOLLOW` and compares devices. Windows opens each component relative to its parent handle with `NtCreateFile`, never follows reparse points such as symbolic links and junctions, and compares volumes. CI runs the scanner tests on all three. Real provider installations are still being validated on each OS. [Provider research](docs/research.md)
 
@@ -70,4 +71,4 @@ Provider-layout research, synthetic fixtures, and design reviews are the current
 
 This repository is licensed under the [Apache License 2.0](LICENSE).
 
-AgentTrim is an independent project. Anthropic, Google, and OpenAI do not sponsor or endorse it. Antigravity, Claude, and Codex are trademarks of their respective owners.
+AgentTrim is an independent project. Anthropic, Google, and OpenAI do not sponsor or endorse it. Antigravity, Claude, Codex, and Gemini are trademarks of their respective owners.

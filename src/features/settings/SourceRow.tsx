@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "preact/hooks";
 import { ChevronDown, CircleAlert, FolderOpen } from "lucide-preact";
 import {
+  canClean,
   canScan,
   desktop,
   shortPath,
@@ -55,6 +56,7 @@ export function SourceStatus({
 export const exclusionExamples: Record<Provider, string> = {
   codex: "sessions/2025",
   antigravity: "brain/<conversation-id>",
+  gemini: "<project-hash>",
   claude: "projects/<folder>",
 };
 
@@ -161,6 +163,13 @@ export function SourceRow({
       </div>
       <div class="source-meta">
         <SourceStatus enabled={source.enabled} coverage={coverage} />
+        {!canClean(source.provider) && (
+          <p class="source-status">
+            Read-only: AgentTrim measures it and never deletes from it. Its
+            layout comes from public documentation and is not yet verified
+            against a real profile.
+          </p>
+        )}
         {feedback && (
           <p
             class={feedback.error ? "feedback-error" : "feedback-ok"}

@@ -9,13 +9,14 @@ const sampleRows: [Provider, string | null, number, number][] = [
   ["codex", "/work/station", 192, 4],
   ["claude", "/work/atlas", 256, 7],
   ["codex", "/work/field-notes", 64, 1],
+  ["gemini", null, 48, 6],
 ];
 export const sample: Snapshot = {
   scanId: -1,
   scopeRevision: -1,
   finishedAt: sampleTime,
-  bytes: "1610612736",
-  count: 33,
+  bytes: "1660944384",
+  count: 39,
   partial: false,
   restored: false,
   sources: [],

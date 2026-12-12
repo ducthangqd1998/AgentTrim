@@ -24,6 +24,7 @@ import {
   defaults,
   emptyPolicy,
   KEEP_NEWEST,
+  canClean,
   canScan,
   clearStorageHistory,
   desktop,
@@ -103,6 +104,7 @@ const providerFilterOptions: readonly SelectOption<Provider | "all">[] = [
   { value: "codex", label: "Codex", provider: "codex" },
   { value: "antigravity", label: "Antigravity App", provider: "antigravity" },
   { value: "claude", label: "Claude Code", provider: "claude" },
+  { value: "gemini", label: "Gemini CLI", provider: "gemini" },
 ];
 
 export function App() {
@@ -808,27 +810,29 @@ export function App() {
                 <section class="settings-block">
                   <h2>Cleanup rules</h2>
                   <ul class="settings-card source-list">
-                    {settings.sources.map((source) => (
-                      <RuleRow
-                        key={source.provider}
-                        provider={source.provider}
-                        policy={policyOf(source.provider)}
-                        enabled={source.enabled}
-                        projectAges={projectAges}
-                        rulesKey={JSON.stringify(projectRules)}
-                        scanId={
-                          snapshot && !demo && !snapshot.restored
-                            ? snapshot.scanId
-                            : null
-                        }
-                        onChange={(policy) =>
-                          savePolicy(source.provider, policy)
-                        }
-                        onReview={() =>
-                          setRuleDialog({ provider: source.provider })
-                        }
-                      />
-                    ))}
+                    {settings.sources
+                      .filter((source) => canClean(source.provider))
+                      .map((source) => (
+                        <RuleRow
+                          key={source.provider}
+                          provider={source.provider}
+                          policy={policyOf(source.provider)}
+                          enabled={source.enabled}
+                          projectAges={projectAges}
+                          rulesKey={JSON.stringify(projectRules)}
+                          scanId={
+                            snapshot && !demo && !snapshot.restored
+                              ? snapshot.scanId
+                              : null
+                          }
+                          onChange={(policy) =>
+                            savePolicy(source.provider, policy)
+                          }
+                          onReview={() =>
+                            setRuleDialog({ provider: source.provider })
+                          }
+                        />
+                      ))}
                     <ProjectRulesRow
                       rules={projectRules}
                       groups={snapshot && !demo ? snapshot.groups : null}
@@ -856,25 +860,30 @@ export function App() {
                 </section>
               )}
 
-              {desktop && settings.sources.some((source) => source.enabled) && (
-                <CleanupSimulator
-                  providers={settings.sources
-                    .filter((source) => source.enabled)
-                    .map((source) => source.provider)}
-                  scanId={
-                    snapshot && !demo && !snapshot.restored
-                      ? snapshot.scanId
-                      : null
-                  }
-                  policyOf={policyOf}
-                  scheduled={
-                    (settings.automation ?? defaults.automation).schedule !==
-                    "off"
-                  }
-                  onSave={savePolicy}
-                  onReview={(id) => setRuleDialog({ provider: id })}
-                />
-              )}
+              {desktop &&
+                settings.sources.some(
+                  (source) => source.enabled && canClean(source.provider),
+                ) && (
+                  <CleanupSimulator
+                    providers={settings.sources
+                      .filter(
+                        (source) => source.enabled && canClean(source.provider),
+                      )
+                      .map((source) => source.provider)}
+                    scanId={
+                      snapshot && !demo && !snapshot.restored
+                        ? snapshot.scanId
+                        : null
+                    }
+                    policyOf={policyOf}
+                    scheduled={
+                      (settings.automation ?? defaults.automation).schedule !==
+                      "off"
+                    }
+                    onSave={savePolicy}
+                    onReview={(id) => setRuleDialog({ provider: id })}
+                  />
+                )}
             </div>
           ) : group && report ? (
             <ProjectDetail
@@ -913,7 +922,11 @@ export function App() {
                   : undefined
               }
               onReviewRule={
-                desktop && !demo && !report.restored && group.project !== null
+                desktop &&
+                !demo &&
+                !report.restored &&
+                group.project !== null &&
+                canClean(group.provider)
                   ? () =>
                       setRuleDialog({
                         provider: group.provider,

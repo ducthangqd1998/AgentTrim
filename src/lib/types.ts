@@ -1,6 +1,6 @@
 // Data shapes shared with the Rust backend, and the constants that describe them.
 
-export type Provider = "codex" | "antigravity" | "claude";
+export type Provider = "codex" | "antigravity" | "claude" | "gemini";
 export type Theme = "system" | "light" | "dark";
 export type Accent =
   "blue" | "sky" | "emerald" | "amber" | "coral" | "graphite";
@@ -250,6 +250,7 @@ export type Hold =
   | "noDate"
   | "recent"
   | "unexpectedId"
+  | "readOnly"
   | "informational";
 /** The reviewable part of a suggestion in one provider and project: a manual cleanup scope. */
 export type SuggestionScope = {
@@ -287,6 +288,12 @@ export const defaults: Settings = {
       exclusions: [],
     },
     { provider: "claude", root: "~/.claude", enabled: true, exclusions: [] },
+    {
+      provider: "gemini",
+      root: "~/.gemini/tmp",
+      enabled: false,
+      exclusions: [],
+    },
   ],
   appearance: { theme: "system", transparency: true, accent: "blue" },
   scopeRevision: 0,
@@ -306,5 +313,8 @@ export const providerNames: Record<Provider, string> = {
   codex: "Codex",
   antigravity: "Antigravity App",
   claude: "Claude Code",
+  gemini: "Gemini CLI",
 };
 export const providers = Object.keys(providerNames) as Provider[];
+/** Whether AgentTrim can delete a provider's conversations. Rust refuses the others too. */
+export const canClean = (provider: Provider) => provider !== "gemini";

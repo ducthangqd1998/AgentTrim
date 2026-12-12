@@ -244,6 +244,9 @@
 .dot.antigravity {
   background: var(--antigravity);
 }
+.dot.gemini {
+  background: var(--gemini);
+}
 .dot.claude {
   background: var(--claude);
 }
@@ -514,6 +517,9 @@
 }
 .provider-bg-antigravity {
   background: var(--antigravity);
+}
+.provider-bg-gemini {
+  background: var(--gemini);
 }
 .provider-bg-claude {
   background: var(--claude);

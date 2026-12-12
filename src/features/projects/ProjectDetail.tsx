@@ -8,6 +8,7 @@ import {
   listEntries,
   providerNames,
   samplePage,
+  canClean as canCleanProvider,
 } from "../../inventory";
 import type {
   CleanupReport,
@@ -71,7 +72,8 @@ export function ProjectDetail({
   const [sort, setSort] = useState<Sort>("size");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [cleanup, setCleanup] = useState<CleanupSelection | null>(null);
-  const canClean = desktop && !demo;
+  const readOnly = !canCleanProvider(group.provider);
+  const canClean = desktop && !demo && !readOnly;
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState("");
@@ -215,7 +217,7 @@ export function ProjectDetail({
                 )}
             </span>
           )}
-          {(onPin || pinned.size > 0) && (
+          {!readOnly && (onPin || pinned.size > 0) && (
             <label class="pin-filter">
               <input
                 type="checkbox"
@@ -271,6 +273,12 @@ export function ProjectDetail({
         />
       )}
 
+      {readOnly && desktop && !demo && (
+        <p class="inline-alert" role="note">
+          {providerNames[group.provider]} is read-only: AgentTrim measures it
+          and never deletes from it.
+        </p>
+      )}
       {error && (
         <p role="alert" class="inline-alert warning">
           {error}
@@ -411,7 +419,7 @@ export function ProjectDetail({
                           {formatSize(entry.bytes)}
                         </strong>
                       </summary>
-                      {onPin && (
+                      {onPin && !readOnly && (
                         <div class="entry-actions">
                           <button
                             type="button"

@@ -25,6 +25,7 @@ export const holdNames: Record<Hold, string> = {
   noDate: "have no modification date",
   recent: "changed in the last 24 hours",
   unexpectedId: "have an ID the provider does not accept",
+  readOnly: "belong to a provider AgentTrim only measures",
   informational: "are shown for context",
 };
 

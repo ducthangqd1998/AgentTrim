@@ -38,3 +38,24 @@ Add variants for missing roots, empty or oversized headers, matching timestamps,
 - Use a small fixture for correctness. A proposed 10,000-file fixture provides a first performance baseline. Record elapsed time, peak RSS, time to first progress, cancel latency, hardware, and filesystem before setting performance targets.
 - In the final integration pass, compare all views against the fixture, confirm provider data is intact, and review Tauri capabilities and CSP. If a provider layout differs, narrow the support claim or disable the affected adapter for that combination.
 - Run the build and fixture checks documented in the [README](../README.md#development-preview). Profile-based provider validation is still pending. Review results per OS before expanding support claims.
+
+## Pagination cost (R06, P04)
+
+Measured on 2026-12-13 on an Apple M1 Pro with 16 GiB of memory, macOS 26 (Darwin 25.6), release build. Rerun with:
+
+```sh
+cargo test --release --manifest-path src-tauri/Cargo.toml --bin agenttrim -- --ignored --nocapture pagination_cost
+```
+
+The fixture is generated in memory (`scan::tests::synthetic`): half the entries in one large group, the rest spread over 500 small groups, with seven sizes and thirteen dates repeated, so the sort falls back to ID and path. Each time is the mean of 20 calls to `scan::page`, which runs while `list_entries` holds the snapshot mutex, so the mutex hold time is the same figure.
+
+| Snapshot | Group | Rows | First page | Last page |
+| --- | --- | ---: | ---: | ---: |
+| 10,000 entries | large | 5,000 | 0.32 ms | 0.34 ms |
+| 10,000 entries | small | 20 | 0.015 ms | 0.015 ms |
+| 100,000 entries | large | 50,000 | 10.1 ms | 12.4 ms |
+| 100,000 entries | small | 200 | 0.28 ms | 0.25 ms |
+
+Extra memory per call is one pointer per matching entry (about 400 KB for 50,000 rows) plus the 100 cloned rows of the page. `scan::tests::pages_are_stable_complete_and_bounded` checks that pages hold at most 100 rows, never repeat or skip an entry, keep their order across calls, and that an offset past the end returns an empty last page.
+
+**Decision (P04).** Keep the current approach. The scanner stops at 100,000 entries per source, and the worst case above stays near 12 ms, below what a user notices when opening a project. An immutable `Arc` snapshot or per-group index would add invalidation on every snapshot change for no visible gain. Revisit if a profile on slower hardware shows pages above 50 ms.

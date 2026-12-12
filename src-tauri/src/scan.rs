@@ -552,7 +552,7 @@ pub fn get_snapshot(state: State<'_, ScanState>) -> Result<Option<Summary>, Stri
         .map(|snapshot| snapshot.summary.clone()))
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Sort {
     Size,
@@ -562,19 +562,50 @@ pub enum Sort {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Query {
-    scan_id: u64,
-    provider: Provider,
-    project: Option<String>,
-    sort: Sort,
-    offset: usize,
+    pub scan_id: u64,
+    pub provider: Provider,
+    pub project: Option<String>,
+    pub sort: Sort,
+    pub offset: usize,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
-    entries: Vec<Entry>,
-    next_offset: Option<usize>,
-    total: usize,
+    pub entries: Vec<Entry>,
+    pub next_offset: Option<usize>,
+    pub total: usize,
+}
+
+/// Rows per page of `list_entries`.
+pub const PAGE_SIZE: usize = 100;
+
+/// One page of a group's entries, sorted with a total order: size or date, then ID, then
+/// paths, so pages never repeat or skip an entry.
+pub fn page(entries: &[Entry], query: &Query) -> Page {
+    let mut matching: Vec<&Entry> = entries
+        .iter()
+        .filter(|entry| entry.provider == query.provider && entry.project == query.project)
+        .collect();
+    matching.sort_unstable_by(|left, right| {
+        match query.sort {
+            Sort::Size => right.bytes.cmp(&left.bytes),
+            Sort::Modified => right.modified_at.cmp(&left.modified_at),
+        }
+        .then_with(|| left.conversation_id.cmp(&right.conversation_id))
+        .then_with(|| left.paths.cmp(&right.paths))
+    });
+    let total = matching.len();
+    let offset = query.offset.min(total);
+    let end = offset.saturating_add(PAGE_SIZE).min(total);
+    Page {
+        entries: matching[offset..end]
+            .iter()
+            .map(|entry| (*entry).clone())
+            .collect(),
+        next_offset: (end < total).then_some(end),
+        total,
+    }
 }
 
 #[tauri::command]
@@ -587,30 +618,7 @@ pub async fn list_entries(app: AppHandle, query: Query) -> Result<Page, String> 
             .as_ref()
             .filter(|snapshot| snapshot.summary.scan_id == query.scan_id)
             .ok_or("This snapshot has been replaced. Open its project again.")?;
-        let mut entries: Vec<_> = snapshot
-            .entries
-            .iter()
-            .filter(|entry| entry.provider == query.provider && entry.project == query.project)
-            .collect();
-        entries.sort_unstable_by(|left, right| {
-            match query.sort {
-                Sort::Size => right.bytes.cmp(&left.bytes),
-                Sort::Modified => right.modified_at.cmp(&left.modified_at),
-            }
-            .then_with(|| left.conversation_id.cmp(&right.conversation_id))
-            .then_with(|| left.paths.cmp(&right.paths))
-        });
-        let total = entries.len();
-        let offset = query.offset.min(total);
-        let end = (offset + 100).min(total);
-        Ok(Page {
-            entries: entries[offset..end]
-                .iter()
-                .map(|entry| (*entry).clone())
-                .collect(),
-            next_offset: (end < total).then_some(end),
-            total,
-        })
+        Ok(page(&snapshot.entries, &query))
     })
     .await
     .map_err(|_| "Could not read the snapshot page.".to_owned())?
@@ -742,6 +750,90 @@ mod tests {
         for code in ["entryLimit", "depthLimit", "ioError", "brandNew"] {
             let reason = incomplete(&coverage(true, &[code])).unwrap();
             assert!(reason.contains(code), "{reason}");
+        }
+    }
+
+    /// Entries spread over many groups, with one large group and many equal sizes and
+    /// dates, so the sort has to fall back to IDs and paths.
+    fn synthetic(count: usize) -> Vec<Entry> {
+        (0..count)
+            .map(|index| {
+                let large = index % 2 == 0;
+                Entry {
+                    provider: Provider::Codex,
+                    conversation_id: format!("{:08x}-0000-0000-0000-{:012x}", index % 997, index),
+                    project: Some(if large {
+                        "/large".to_owned()
+                    } else {
+                        format!("/p{}", index % 500)
+                    }),
+                    bytes: (index % 7) as u64 * 1024,
+                    modified_at: Some(1_800_000_000 - (index % 13) as i64),
+                    paths: vec![format!("sessions/{index}.jsonl")],
+                    archived: None,
+                    mapping: Mapping::Recorded,
+                }
+            })
+            .collect()
+    }
+
+    fn query(project: &str, sort: Sort, offset: usize) -> Query {
+        Query {
+            scan_id: 1,
+            provider: Provider::Codex,
+            project: Some(project.to_owned()),
+            sort,
+            offset,
+        }
+    }
+
+    #[test]
+    fn pages_are_stable_complete_and_bounded() {
+        let entries = synthetic(10_000);
+        for sort in [Sort::Size, Sort::Modified] {
+            let mut seen = Vec::new();
+            let mut offset = Some(0);
+            while let Some(next) = offset {
+                let page = page(&entries, &query("/large", sort, next));
+                assert!(page.entries.len() <= PAGE_SIZE);
+                assert_eq!(page.total, 5_000);
+                seen.extend(page.entries.into_iter().map(|entry| entry.paths[0].clone()));
+                offset = page.next_offset;
+            }
+            assert_eq!(seen.len(), 5_000);
+            let unique: std::collections::HashSet<_> = seen.iter().collect();
+            assert_eq!(unique.len(), 5_000);
+            // The same query twice gives the same order.
+            let again = page(&entries, &query("/large", sort, 0));
+            assert_eq!(again.entries[0].paths, [seen[0].clone()]);
+        }
+        // An offset past the end returns an empty last page.
+        let past = page(&entries, &query("/large", Sort::Size, 1_000_000));
+        assert!(past.entries.is_empty());
+        assert_eq!(past.next_offset, None);
+        assert_eq!(page(&entries, &query("/none", Sort::Size, 0)).total, 0);
+    }
+
+    /// Times pages of a large in-memory snapshot. Not a pass/fail test:
+    /// `cargo test --release -p agenttrim -- --ignored --nocapture pagination_cost`
+    #[test]
+    #[ignore = "measurement; run on demand"]
+    fn pagination_cost() {
+        for count in [10_000, 100_000] {
+            let entries = synthetic(count);
+            for (label, project) in [("large group", "/large"), ("small group", "/p1")] {
+                let total = page(&entries, &query(project, Sort::Size, 0)).total;
+                let last = total.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE;
+                for (which, offset) in [("first", 0), ("last", last)] {
+                    let runs = 20;
+                    let start = std::time::Instant::now();
+                    for _ in 0..runs {
+                        std::hint::black_box(page(&entries, &query(project, Sort::Size, offset)));
+                    }
+                    let each = start.elapsed() / runs;
+                    println!("{count} entries, {label} ({total} rows), {which} page: {each:?}");
+                }
+            }
         }
     }
 }

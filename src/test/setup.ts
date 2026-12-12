@@ -22,6 +22,12 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 
+// Scanning is offered on macOS, Windows and Linux; jsdom reports none of them.
+Object.defineProperty(window.navigator, "userAgent", {
+  value: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+  configurable: true,
+});
+
 // jsdom has no modal dialogs.
 if (!HTMLDialogElement.prototype.showModal) {
   HTMLDialogElement.prototype.showModal = function showModal() {

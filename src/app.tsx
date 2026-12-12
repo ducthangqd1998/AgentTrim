@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { savedAppearance, useAppearance } from "./hooks/useAppearance";
+import { useAutomation } from "./hooks/useAutomation";
 import { useScan } from "./hooks/useScan";
 import {
   ArrowDown,
@@ -111,19 +113,6 @@ const accentOptions: readonly SelectOption<Accent>[] = [
   { value: "coral", label: "Coral", swatch: "#fc413d" },
   { value: "graphite", label: "Carbon", swatch: "#1c1f26" },
 ];
-
-const validAccents = new Set<string>(
-  accentOptions.map((option) => option.value),
-);
-
-function normalizeAccent(value: unknown): Accent {
-  if (value === "teal") return "sky";
-  if (value === "rose") return "coral";
-  return typeof value === "string" && validAccents.has(value)
-    ? (value as Accent)
-    : "blue";
-}
-
 
 const providerIcons: Record<Provider, string> = {
   codex: codexIcon,
@@ -354,32 +343,6 @@ function groupKey(g: Group) {
 const dragRegion =
   desktop && platform === "macos" ? { "data-tauri-drag-region": true } : {};
 
-const appearanceKey = "agenttrim.appearance";
-
-/** The appearance cached from the last session, so the first frame uses the chosen theme. */
-export function savedAppearance(): Appearance | null {
-  try {
-    const saved = JSON.parse(localStorage.getItem(appearanceKey) ?? "null");
-    if (
-      !saved ||
-      !["system", "light", "dark"].includes(saved.theme) ||
-      typeof saved.transparency !== "boolean"
-    ) {
-      return null;
-    }
-    const accent = normalizeAccent(saved.accent);
-    return { theme: saved.theme, transparency: saved.transparency, accent };
-  } catch {
-    return null;
-  }
-}
-
-export function applyAppearance({ theme, transparency, accent }: Appearance) {
-  document.documentElement.dataset.theme = theme;
-  document.documentElement.dataset.transparency = transparency ? "on" : "off";
-  document.documentElement.dataset.accent = normalizeAccent(accent);
-}
-
 export function App() {
   const [view, setView] = useState<"projects" | "settings">("projects");
   const [settings, setSettings] = useState<Settings>(() => ({
@@ -399,13 +362,6 @@ export function App() {
             null)
           : null,
       ),
-    onSettled: () => {
-      if (autoPending.current) {
-        autoPending.current = false;
-        // After this render, so the tick no longer sees a running scan.
-        setTimeout(() => void autoTick.current(), 0);
-      }
-    },
     onCancelled: () => requestAnimationFrame(() => scanButton.current?.focus()),
     refreshOnFocus:
       desktop &&
@@ -501,38 +457,23 @@ export function App() {
       .finally(() => (launched.current = true));
   }, []);
 
-  // Scheduled cleanup: ask on launch and every 15 minutes. The backend decides whether a run
-  // is due, so this only reports what happened.
-  const autoTick = useRef<() => Promise<void>>(async () => {});
-  // A tick during a scan, such as the launch scan, runs when the scan ends.
-  const autoPending = useRef(false);
-  autoTick.current = async () => {
-    if (scanning) {
-      autoPending.current = true;
-      return;
-    }
-    try {
+  // Scheduled cleanup: the backend decides whether a run is due; this reports the result.
+  const automation = useAutomation({
+    enabled: desktop && canScan,
+    scanning,
+    check: async () => {
       const result = await runAutoCleanup();
       if (!result) return;
       setSettings(await getSettings());
       const message = autoNotice(result);
       if (result.deleted > 0 || result.failed > 0) void scan(message);
       else if (result.skipped.length) setNotice(message);
-    } catch (error) {
-      setNotice({ text: `Automatic cleanup: ${String(error)}`, error: true });
-    }
-  };
-  useEffect(() => {
-    if (!desktop || !canScan) return;
-    const first = setTimeout(() => void autoTick.current(), 3000);
-    const every = setInterval(() => void autoTick.current(), 15 * 60 * 1000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(every);
-    };
-  }, []);
+    },
+    onError: (error) =>
+      setNotice({ text: `Automatic cleanup: ${String(error)}`, error: true }),
+  });
 
-  useEffect(() => applyAppearance(settings.appearance), [settings.appearance]);
+  useAppearance(settings.appearance);
 
   // Focus follows navigation, not snapshot refreshes of the same group.
   const groupId = group ? groupKey(group) : null;
@@ -540,13 +481,6 @@ export function App() {
     if (groupId) detailHeading.current?.focus();
   }, [groupId]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(appearanceKey, JSON.stringify(settings.appearance));
-    } catch {
-      // Storage can be unavailable; the theme then resolves after settings load.
-    }
-  }, [settings.appearance]);
 
   /** Starts a scan; the browser preview's sample groups do not exist in a real one. */
   function scan(
@@ -1074,7 +1008,7 @@ export function App() {
                       )}
                       onChange={async (schedule, lowSpaceGib) => {
                         setSettings(await saveAutomation(schedule, lowSpaceGib));
-                        if (schedule !== "off") void autoTick.current();
+                        if (schedule !== "off") automation.request();
                       }}
                     />
                   </ul>

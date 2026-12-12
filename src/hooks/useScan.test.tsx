@@ -75,7 +75,9 @@ describe("useScan", () => {
     const onNotice = vi.fn();
     const onCancelled = vi.fn();
     const { result } = renderHook(() => useScan({ deps, onNotice, onCancelled }));
-    await act(() => result.current.restore());
+    await act(async () => {
+      await result.current.restore();
+    });
     await act(() => result.current.scan());
     await act(() => result.current.cancel());
     expect(deps.cancelScan).toHaveBeenCalledWith(1);
@@ -96,7 +98,9 @@ describe("useScan", () => {
     const onNotice = vi.fn();
     const onSettled = vi.fn();
     const { result } = renderHook(() => useScan({ deps, onNotice, onSettled }));
-    await act(() => result.current.restore());
+    await act(async () => {
+      await result.current.restore();
+    });
     await act(() => result.current.scan());
     expect(result.current.scanning).toBe(false);
     expect(result.current.snapshot?.scanId).toBe(4);
@@ -128,17 +132,25 @@ describe("useScan", () => {
         useScan({ deps, onNotice: vi.fn(), refreshOnFocus: allowed }),
       { initialProps: { allowed: true } },
     );
-    await act(() => result.current.restore());
-    await act(() => window.dispatchEvent(new Event("focus")));
+    await act(async () => {
+      await result.current.restore();
+    });
+    await act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
     expect(deps.startScan).not.toHaveBeenCalled();
 
     deps.now = () => NOW + 60;
     rerender({ allowed: false });
-    await act(() => window.dispatchEvent(new Event("focus")));
+    await act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
     expect(deps.startScan).not.toHaveBeenCalled();
 
     rerender({ allowed: true });
-    await act(() => window.dispatchEvent(new Event("focus")));
+    await act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
     expect(deps.startScan).toHaveBeenCalledTimes(1);
   });
 });

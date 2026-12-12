@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/preact";
 import { describe, expect, it, vi } from "vitest";
-import { CleanupDialog, RetentionDialog } from "./app";
+import { CleanupDialog } from "./features/cleanup/CleanupDialog";
+import { RetentionDialog } from "./features/cleanup/RetentionDialog";
 import type { CleanupPlan, CleanupReport, RetentionPlan } from "./inventory";
 import { tauri } from "./test/tauri";
 

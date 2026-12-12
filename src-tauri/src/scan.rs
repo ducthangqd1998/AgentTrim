@@ -1,4 +1,8 @@
-use crate::{cleanup_plan::Plans, settings::Store};
+use crate::{
+    cleanup_plan::Plans,
+    history::{self, History, SourceTotals},
+    settings::Store,
+};
 use agenttrim_scanner::{Cancelled, Coverage, Entry, Inventory, Provider, Source, decimal_bytes};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -143,6 +147,22 @@ impl ScanState {
     }
 
     /// The current snapshot's scan ID and scan info, if it may be cleaned from.
+    /// Every project path in the current snapshot.
+    pub fn projects(&self) -> Vec<String> {
+        let Ok(inner) = self.0.lock() else {
+            return Vec::new();
+        };
+        let mut projects: Vec<String> = inner
+            .snapshot
+            .iter()
+            .flat_map(|snapshot| snapshot.entries.iter())
+            .filter_map(|entry| entry.project.clone())
+            .collect();
+        projects.sort();
+        projects.dedup();
+        projects
+    }
+
     pub fn current(&self) -> Result<(u64, ScanInfo), String> {
         let inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
         let snapshot = inner.snapshot.as_ref().ok_or(SNAPSHOT_REPLACED)?;
@@ -431,6 +451,8 @@ fn finish(
             entries: next.entries.clone(),
             sources: next.summary.sources.clone(),
         });
+        let totals = history_totals(scope, &coverage, &next.entries);
+        let scanned_at = next.summary.finished_at as i64;
         let mut cache = None;
         let published = app.state::<Store>().if_current(revision, || {
             state
@@ -445,6 +467,8 @@ fn finish(
         if matches!(published, Ok(Some(true))) {
             // Reviews of the replaced snapshot must not run against the new one.
             app.state::<Plans>().clear();
+            // History is a convenience: a failed write never fails the scan.
+            let _ = app.state::<History>().record_scan(scanned_at, &totals);
         }
         if let (Ok(Some(true)), Some(path), Ok(data)) = (&published, cache, saved) {
             // A missing cache only means the next launch starts empty.
@@ -467,6 +491,40 @@ fn finish(
 /// Bumped when the saved snapshot format changes.
 const CACHE_VERSION: u32 = 1;
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Per source of the scan: its scope key, whether it counted everything, and its totals by
+/// project. Only numbers and hashed keys reach the history database.
+fn history_totals(scope: &[Scope], coverage: &[Coverage], entries: &[Entry]) -> Vec<SourceTotals> {
+    scope
+        .iter()
+        .filter_map(|source| {
+            let coverage = coverage
+                .iter()
+                .find(|coverage| coverage.provider == source.provider)?;
+            if !coverage.recognized {
+                return None;
+            }
+            let mut projects = BTreeMap::<Option<String>, (usize, u64)>::new();
+            for entry in entries
+                .iter()
+                .filter(|entry| entry.provider == source.provider)
+            {
+                let slot = projects.entry(entry.project.clone()).or_default();
+                slot.0 += 1;
+                slot.1 = slot.1.saturating_add(entry.bytes);
+            }
+            Some(SourceTotals {
+                provider: source.provider,
+                scope: history::scope_key_of(source.provider, &source.root, &source.exclusions),
+                complete: incomplete(coverage).is_none(),
+                projects: projects
+                    .into_iter()
+                    .map(|(project, (count, bytes))| (project, count, bytes))
+                    .collect(),
+            })
+        })
+        .collect()
+}
 
 /// One scanned source, to tell whether a saved snapshot covers what is scanned now.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -635,6 +693,57 @@ mod tests {
             root: PathBuf::from(root),
             exclusions: vec![],
         }
+    }
+
+    #[test]
+    fn history_totals_group_by_project_and_mark_incomplete_sources() {
+        let entry = |provider, project: Option<&str>, bytes| Entry {
+            provider,
+            conversation_id: "x".into(),
+            project: project.map(str::to_owned),
+            bytes,
+            modified_at: None,
+            paths: vec![],
+            archived: None,
+            mapping: Mapping::Recorded,
+        };
+        let scope = |provider| Scope {
+            provider,
+            root: PathBuf::from("/data"),
+            exclusions: vec![],
+        };
+        let coverage = |provider, recognized, codes: &[&str]| Coverage {
+            provider,
+            recognized,
+            issues: codes.iter().map(|code| ((*code).to_owned(), 1)).collect(),
+        };
+        let totals = history_totals(
+            &[
+                scope(Provider::Claude),
+                scope(Provider::Codex),
+                scope(Provider::Antigravity),
+            ],
+            &[
+                coverage(Provider::Claude, true, &["skippedSensitiveName"]),
+                coverage(Provider::Codex, true, &["unreadableEntry"]),
+                coverage(Provider::Antigravity, false, &[]),
+            ],
+            &[
+                entry(Provider::Claude, Some("/w/a"), 5),
+                entry(Provider::Claude, Some("/w/a"), 7),
+                entry(Provider::Claude, None, 1),
+                entry(Provider::Codex, Some("/w/a"), 3),
+            ],
+        );
+        // A source that could not be scanned records nothing.
+        assert_eq!(totals.len(), 2);
+        assert!(totals[0].complete);
+        assert_eq!(
+            totals[0].projects,
+            vec![(None, 1, 1), (Some("/w/a".to_owned()), 2, 12)]
+        );
+        assert!(!totals[1].complete);
+        assert_ne!(totals[0].scope, totals[1].scope);
     }
 
     #[test]

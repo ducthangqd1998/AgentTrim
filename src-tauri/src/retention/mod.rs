@@ -25,6 +25,7 @@ use crate::error::AppError;
 use crate::{
     cleanup::{self, Backup, Report},
     cleanup_plan::{Context, Plans, Stored},
+    history::Trigger,
     scan::{ScanInfo, ScanState},
     settings::Store,
 };
@@ -269,7 +270,7 @@ pub async fn run_retention(app: AppHandle, plan_id: u64) -> Result<Report, AppEr
             return Err("Nothing in this review matches the cleanup rule now.".into());
         }
         let job = cleanup::prepare_entries(&app, plan.provider, plan.scan, entries)?;
-        cleanup::run_job(&app, &job, &guard)
+        cleanup::run_job(&app, &job, &guard, Trigger::Rule)
     })
     .await
     .map_err(|_| AppError::from("The cleanup stopped unexpectedly."))?

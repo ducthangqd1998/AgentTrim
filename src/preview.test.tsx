@@ -15,4 +15,5 @@ it("runs the browser preview on synthetic data without calling Tauri", async () 
   await new Promise((done) => setTimeout(done, 20));
   expect(invoke).not.toHaveBeenCalled();
   vi.doUnmock("@tauri-apps/api/core");
-});
+  // Importing the whole app fresh is slow when every test file runs at once.
+}, 20_000);

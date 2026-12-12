@@ -17,6 +17,13 @@ export function formatSize(value: string | bigint) {
   return `${new Intl.NumberFormat("en", { maximumFractionDigits: 2 }).format(amount)} ${unit}`;
 }
 
+/** A signed byte change in words that do not rely on color: "Up 3 MiB", "Down 1 KiB". */
+export function formatChange(value: string | bigint) {
+  const bytes = BigInt(value);
+  if (bytes === 0n) return "No change";
+  return `${bytes > 0n ? "Up" : "Down"} ${formatSize(bytes < 0n ? -bytes : bytes)}`;
+}
+
 const dayFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 const timeFormat = new Intl.DateTimeFormat("en", { timeStyle: "short" });
 const relativeDay = new Intl.RelativeTimeFormat("en", { numeric: "auto" });

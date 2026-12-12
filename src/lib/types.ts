@@ -2,8 +2,13 @@
 
 export type Provider = "codex" | "antigravity" | "claude";
 export type Theme = "system" | "light" | "dark";
-export type Accent = "blue" | "sky" | "emerald" | "amber" | "coral" | "graphite";
-export type Appearance = { theme: Theme; transparency: boolean; accent: Accent };
+export type Accent =
+  "blue" | "sky" | "emerald" | "amber" | "coral" | "graphite";
+export type Appearance = {
+  theme: Theme;
+  transparency: boolean;
+  accent: Accent;
+};
 export type Source = {
   provider: Provider;
   root: string;
@@ -128,7 +133,8 @@ export type CleanupReport = {
   skipped: CleanupFailure[];
   /** Other conversations the provider removed too (Codex subagent threads), backed up. */
   alsoRemoved: string[];
-  backup: { kind: "trash"; name: string } | { kind: "folder"; path: string } | null;
+  backup:
+    { kind: "trash"; name: string } | { kind: "folder"; path: string } | null;
 };
 /** Conversations a provider's rule would delete now. */
 export type EntryPreview = {
@@ -165,6 +171,38 @@ export type AutoReport = AutoSummary & {
   firstFailure: string | null;
   backups: NonNullable<CleanupReport["backup"]>[];
 };
+/** One UTC day of storage history. `bytes` is null when a provider had no scan that day. */
+export type DayTotal = { day: string; bytes: string | null; complete: boolean };
+/** Signed byte change over a period, as a decimal string such as "-1024". */
+export type Growth = {
+  provider: Provider;
+  key: string | null;
+  /** The project path when the current snapshot still has it. */
+  project: string | null;
+  unassigned: boolean;
+  bytes: string;
+};
+export type StorageTrends = {
+  days: DayTotal[];
+  change: { from: string; to: string; bytes: string } | null;
+  providers: Growth[];
+  projects: Growth[];
+};
+export type CleanupTrigger = "manual" | "rule" | "schedule";
+/** One logged cleanup. A folder backup's path stays in Rust; reveal it by `id`. */
+export type CleanupRun = {
+  id: number;
+  at: number;
+  trigger: CleanupTrigger;
+  provider: Provider;
+  deleted: number;
+  failed: number;
+  skipped: number;
+  bytes: string;
+  backup: { kind: "trash"; name: string } | { kind: "folder" } | null;
+};
+export const RUNS_PAGE = 25;
+
 export const defaults: Settings = {
   sources: [
     { provider: "codex", root: "~/.codex", enabled: true, exclusions: [] },
@@ -181,7 +219,12 @@ export const defaults: Settings = {
   retention: {},
   projects: {},
   scanOnOpen: true,
-  automation: { schedule: "off", lowSpaceGib: null, lastRun: null, lastResult: null },
+  automation: {
+    schedule: "off",
+    lowSpaceGib: null,
+    lastRun: null,
+    lastResult: null,
+  },
   readWarning: false,
 };
 

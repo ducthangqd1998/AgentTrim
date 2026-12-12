@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  History as HistoryIcon,
   Monitor,
   Moon,
   RefreshCw,
@@ -24,6 +25,7 @@ import {
   emptyPolicy,
   KEEP_NEWEST,
   canScan,
+  clearStorageHistory,
   desktop,
   modAria,
   modKey,
@@ -54,6 +56,8 @@ import type {
 } from "./inventory";
 import logoIcon from "./assets/logo.png";
 import { CoverageList } from "./components/CoverageList";
+import { CleanupHistory } from "./features/history/CleanupHistory";
+import { StorageTrends } from "./features/history/StorageTrends";
 import { SelectOption, Dropdown } from "./components/Dropdown";
 import { ProviderIcon } from "./components/ProviderIcon";
 import {
@@ -98,7 +102,9 @@ const providerFilterOptions: readonly SelectOption<Provider | "all">[] = [
 ];
 
 export function App() {
-  const [view, setView] = useState<"projects" | "settings">("projects");
+  const [view, setView] = useState<"projects" | "history" | "settings">(
+    "projects",
+  );
   const [settings, setSettings] = useState<Settings>(() => ({
     ...defaults,
     appearance: savedAppearance() ?? defaults.appearance,
@@ -340,6 +346,16 @@ export function App() {
           </button>
           <button
             class="nav-item"
+            aria-current={view === "history" ? "page" : undefined}
+            onClick={() => setView("history")}
+          >
+            <span class="nav-badge nav-badge-neutral" aria-hidden="true">
+              <HistoryIcon size={12} strokeWidth={2.2} />
+            </span>
+            <span>History</span>
+          </button>
+          <button
+            class="nav-item"
             aria-current={view === "settings" ? "page" : undefined}
             title={`Settings (${modKey},)`}
             aria-keyshortcuts={`${modAria}+,`}
@@ -448,6 +464,8 @@ export function App() {
           <div class="toolbar-left" {...dragRegion}>
             {view === "settings" ? (
               <h1 class="toolbar-title">Settings</h1>
+            ) : view === "history" ? (
+              <h1 class="toolbar-title">History</h1>
             ) : group ? (
               <nav class="breadcrumb" aria-label="Breadcrumb">
                 <button
@@ -467,7 +485,7 @@ export function App() {
                   : providerNames[provider]}
               </span>
             )}
-            {demo && view === "projects" && <span class="badge">Sample</span>}
+            {demo && view !== "settings" && <span class="badge">Sample</span>}
           </div>
 
           <div class="toolbar-right">
@@ -597,8 +615,28 @@ export function App() {
           </div>
         )}
 
-        <div class={`content ${view === "settings" ? "content-settings" : ""}`}>
-          {view === "settings" ? (
+        <div class={`content ${view === "projects" ? "" : "content-settings"}`}>
+          {view === "history" ? (
+            <div class="settings-view">
+              <StorageTrends
+                demo={demo}
+                inSnapshot={(id, project) =>
+                  !!report?.groups.some(
+                    (row) => row.provider === id && row.project === project,
+                  )
+                }
+                onOpenProject={(id, project) => {
+                  const found = report?.groups.find(
+                    (row) => row.provider === id && row.project === project,
+                  );
+                  if (!found) return;
+                  setView("projects");
+                  setGroup(found);
+                }}
+              />
+              <CleanupHistory demo={demo} />
+            </div>
+          ) : view === "settings" ? (
             <div class="settings-view">
               <section class="settings-block">
                 <h2>Appearance</h2>
@@ -726,6 +764,40 @@ export function App() {
                   </div>
                 )}
               </section>
+
+              {desktop && (
+                <section class="settings-block">
+                  <h2>History</h2>
+                  <div class="settings-card">
+                    <div class="setting-row">
+                      <div class="setting-copy">
+                        <strong>Storage history</strong>
+                        <p>
+                          Daily totals kept on this computer for trends.
+                          Sources, rules and scan results are not affected.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        class="pill-btn"
+                        onClick={() =>
+                          void clearStorageHistory().then(
+                            () =>
+                              setNotice({
+                                text: "Storage history cleared.",
+                                error: false,
+                              }),
+                            (error) =>
+                              setNotice({ text: String(error), error: true }),
+                          )
+                        }
+                      >
+                        Clear history
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
 
               {desktop && (
                 <section class="settings-block">

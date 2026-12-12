@@ -6,3 +6,4 @@ export * from "./lib/errors";
 export * from "./lib/format";
 export * from "./lib/platform";
 export * from "./demo/inventory";
+export * from "./demo/history";

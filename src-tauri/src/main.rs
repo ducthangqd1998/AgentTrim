@@ -3,11 +3,15 @@
 mod cleanup;
 mod cleanup_plan;
 mod error;
+mod history;
 mod retention;
 mod scan;
 mod settings;
 
 use cleanup::{plan_cleanup, run_cleanup};
+use history::{
+    clear_storage_history, get_storage_history, list_cleanup_runs, reveal_cleanup_backup,
+};
 use retention::{plan_retention, review_retention, run_auto_cleanup, run_retention};
 use scan::{cancel_scan, get_snapshot, list_entries, start_scan};
 use settings::{
@@ -36,6 +40,10 @@ fn main() -> tauri::Result<()> {
                 sources.as_ref().map_or(0, |(revision, _)| *revision),
                 sources.as_ref().map(|(_, sources)| sources.as_slice()),
             );
+            // Without a usable database, history stays off and everything else works.
+            app.manage(history::History::open(
+                &app.path().app_data_dir()?.join("history.sqlite"),
+            ));
             app.manage(store);
             app.manage(cleanup_plan::Plans::default());
             app.manage(scans);
@@ -57,7 +65,11 @@ fn main() -> tauri::Result<()> {
             save_retention,
             save_project_rule,
             save_automation,
-            run_auto_cleanup
+            run_auto_cleanup,
+            get_storage_history,
+            clear_storage_history,
+            list_cleanup_runs,
+            reveal_cleanup_backup
         ])
         .build(tauri::generate_context!())?
         .run(|app, event| {

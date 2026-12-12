@@ -151,7 +151,7 @@ pub(super) fn apply_all(
         let state = app.state::<ScanState>();
         let outcome = state.inner().begin_cleanup().and_then(|guard| {
             cleanup::prepare_entries(app, provider, scan, selected.entries)
-                .and_then(|job| cleanup::run_job(app, &job, &guard))
+                .and_then(|job| cleanup::run_job(app, &job, &guard, Trigger::Schedule))
         });
         match outcome {
             Ok(report) => {

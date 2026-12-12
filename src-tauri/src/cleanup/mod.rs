@@ -15,6 +15,7 @@
 use crate::error::{AppError, CODEX_RUNNING, SOURCE_DISABLED, SOURCES_CHANGED};
 use crate::{
     cleanup_plan::{Context, Plans, Stored},
+    history::{History, Trigger},
     scan::{CleanupGuard, ScanInfo, ScanState, Selection},
     settings::Store,
 };
@@ -76,7 +77,7 @@ pub struct Plan {
     blocker: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub(crate) deleted: usize,
@@ -306,7 +307,7 @@ pub async fn run_cleanup(app: AppHandle, plan_id: u64) -> Result<Report, AppErro
         let (current, _) = context(&app, false)?;
         let plan = app.state::<Plans>().take(plan_id, current)?;
         let job = prepare_entries(&app, plan.provider, plan.scan, plan.entries)?;
-        run_job(&app, &job, &guard)
+        run_job(&app, &job, &guard, Trigger::Manual)
     })
     .await
     .map_err(|_| AppError::from("The cleanup stopped unexpectedly."))?
@@ -314,7 +315,13 @@ pub async fn run_cleanup(app: AppHandle, plan_id: u64) -> Result<Report, AppErro
 }
 
 /// Runs a prepared cleanup. The guard proves that no scan or other cleanup runs meanwhile.
-pub(crate) fn run_job(app: &AppHandle, job: &Job, _guard: &CleanupGuard) -> Result<Report, String> {
+/// Every kind of cleanup ends here, so this is where a finished job is logged.
+pub(crate) fn run_job(
+    app: &AppHandle,
+    job: &Job,
+    _guard: &CleanupGuard,
+    trigger: Trigger,
+) -> Result<Report, String> {
     if let Some(message) = blocker(job) {
         return Err(message);
     }
@@ -323,7 +330,7 @@ pub(crate) fn run_job(app: &AppHandle, job: &Job, _guard: &CleanupGuard) -> Resu
         .app_data_dir()
         .map_err(|error| error.to_string())
         .and_then(|dir| backup_folder(&dir))?;
-    execute_with(job, &staging, &mut |done, total, current_id| {
+    let report = execute_with(job, &staging, &mut |done, total, current_id| {
         let _ = app.emit(
             "cleanup:progress",
             CleanupProgress {
@@ -332,7 +339,18 @@ pub(crate) fn run_job(app: &AppHandle, job: &Job, _guard: &CleanupGuard) -> Resu
                 current_id: current_id.to_owned(),
             },
         );
-    })
+    })?;
+    // The log is a convenience: a failed write never hides what the cleanup did.
+    let _ = app
+        .state::<History>()
+        .record_run(now_seconds(), trigger, job.provider, &report);
+    Ok(report)
+}
+
+fn now_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs() as i64)
 }
 
 fn execute_with(

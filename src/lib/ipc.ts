@@ -9,6 +9,7 @@ import type {
   CleanupPlan,
   CleanupProgress,
   CleanupReport,
+  CleanupRun,
   CleanupSelection,
   Group,
   Page,
@@ -22,6 +23,7 @@ import type {
   Snapshot,
   Sort,
   SourceChange,
+  StorageTrends,
 } from "./types";
 
 /** Running inside the Tauri app; false in the browser preview, which never calls Tauri. */
@@ -108,7 +110,21 @@ export const reviewRetention = (
   });
 export const runRetention = (planId: number) =>
   call<CleanupReport>("run_retention", { planId });
-export const saveAutomation = (schedule: Schedule, lowSpaceGib: number | null) =>
-  call<Settings>("save_automation", { schedule, lowSpaceGib });
+export const saveAutomation = (
+  schedule: Schedule,
+  lowSpaceGib: number | null,
+) => call<Settings>("save_automation", { schedule, lowSpaceGib });
 /** Runs the rules if a scheduled run is due; null when nothing ran. */
 export const runAutoCleanup = () => call<AutoReport | null>("run_auto_cleanup");
+
+/** Daily totals for the last 7 or 30 UTC days within the current sources. */
+export const getStorageHistory = (days: 7 | 30, provider: Provider | null) =>
+  call<StorageTrends>("get_storage_history", { days, provider });
+/** Deletes AgentTrim's own trend history; sources, rules and snapshots stay. */
+export const clearStorageHistory = () => call<void>("clear_storage_history");
+/** A page of logged cleanups, newest first; pass the last `id` for the next page. */
+export const listCleanupRuns = (before: number | null) =>
+  call<CleanupRun[]>("list_cleanup_runs", { before });
+/** Opens a logged run's backup folder after Rust checks it is still one. */
+export const revealCleanupBackup = (runId: number) =>
+  call<void>("reveal_cleanup_backup", { runId });

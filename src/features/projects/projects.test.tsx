@@ -1,11 +1,30 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/preact";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/preact";
 import { expect, it } from "vitest";
 import { App } from "../../app";
-import { defaults, emptyPolicy, type Entry, type Group, type Page, type Snapshot } from "../../inventory";
+import {
+  defaults,
+  emptyPolicy,
+  type Entry,
+  type Group,
+  type Page,
+  type Snapshot,
+} from "../../inventory";
 import { tauri } from "../../test/tauri";
 import { ProjectDetail } from "./ProjectDetail";
 
-const group: Group = { provider: "claude", project: "/work/atlas", bytes: "3000", count: 150, modifiedAt: 1 };
+const group: Group = {
+  provider: "claude",
+  project: "/work/atlas",
+  bytes: "3000",
+  count: 150,
+  modifiedAt: 1,
+};
 
 const report: Snapshot = {
   scanId: 4,
@@ -15,7 +34,16 @@ const report: Snapshot = {
   count: 151,
   partial: false,
   restored: false,
-  groups: [group, { provider: "codex", project: "/work/station", bytes: "3000", count: 1, modifiedAt: 1 }],
+  groups: [
+    group,
+    {
+      provider: "codex",
+      project: "/work/station",
+      bytes: "3000",
+      count: 1,
+      modifiedAt: 1,
+    },
+  ],
   sources: [],
 };
 
@@ -31,7 +59,9 @@ const entry = (index: number): Entry => ({
 });
 
 const page = (offset: number): Page => ({
-  entries: Array.from({ length: offset === 0 ? 100 : 50 }, (_, index) => entry(offset + index)),
+  entries: Array.from({ length: offset === 0 ? 100 : 50 }, (_, index) =>
+    entry(offset + index),
+  ),
   nextOffset: offset === 0 ? 100 : null,
   total: 150,
 });
@@ -57,18 +87,35 @@ function detail() {
 
 it("pages through a project's conversations", async () => {
   detail();
-  await screen.findByLabelText(`Select conversation ${entry(0).conversationId}`);
+  await screen.findByLabelText(
+    `Select conversation ${entry(0).conversationId}`,
+  );
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  await screen.findByLabelText(`Select conversation ${entry(149).conversationId}`);
-  expect(tauri.callsTo("list_entries").map((call) => (call.args.query as { offset: number }).offset)).toEqual([0, 100]);
-  expect(screen.getByRole("button", { name: "Next" })).toHaveProperty("disabled", true);
+  await screen.findByLabelText(
+    `Select conversation ${entry(149).conversationId}`,
+  );
+  expect(
+    tauri
+      .callsTo("list_entries")
+      .map((call) => (call.args.query as { offset: number }).offset),
+  ).toEqual([0, 100]);
+  expect(screen.getByRole("button", { name: "Next" })).toHaveProperty(
+    "disabled",
+    true,
+  );
 });
 
 it("deletes only the selected conversations, and the dialog closes from the keyboard", async () => {
   detail();
   tauri.hold("plan_cleanup");
-  fireEvent.click(await screen.findByLabelText(`Select conversation ${entry(1).conversationId}`));
-  fireEvent.click(screen.getByLabelText(`Select conversation ${entry(2).conversationId}`));
+  fireEvent.click(
+    await screen.findByLabelText(
+      `Select conversation ${entry(1).conversationId}`,
+    ),
+  );
+  fireEvent.click(
+    screen.getByLabelText(`Select conversation ${entry(2).conversationId}`),
+  );
   fireEvent.click(screen.getByRole("button", { name: "Delete 2…" }));
   await waitFor(() => expect(tauri.callsTo("plan_cleanup").length).toBe(1));
   expect(tauri.callsTo("plan_cleanup")[0].args).toEqual({
@@ -81,7 +128,10 @@ it("deletes only the selected conversations, and the dialog closes from the keyb
   });
   const dialog = document.querySelector("dialog")!;
   // Cancel takes focus when the modal opens, so Enter never deletes by accident.
-  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveProperty("autofocus", true);
+  expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveProperty(
+    "autofocus",
+    true,
+  );
   // Escape fires `cancel` on a modal dialog.
   fireEvent(dialog, new Event("cancel", { cancelable: true }));
   await waitFor(() => expect(document.querySelector("dialog")).toBeNull());
@@ -96,8 +146,12 @@ it("filters projects by name in the project list", async () => {
   render(<App />);
   // The sidebar always lists every project; the table follows the search.
   const before = (await screen.findAllByText("station")).length;
-  fireEvent.input(screen.getByLabelText("Find projects"), { target: { value: "atl" } });
-  await waitFor(() => expect(screen.queryAllByText("station").length).toBe(before - 1));
+  fireEvent.input(screen.getByLabelText("Find projects"), {
+    target: { value: "atl" },
+  });
+  await waitFor(() =>
+    expect(screen.queryAllByText("station").length).toBe(before - 1),
+  );
   await screen.findByText(/Showing 1 of 2 projects/);
   expect(screen.getAllByText("atlas").length).toBeGreaterThan(0);
 });

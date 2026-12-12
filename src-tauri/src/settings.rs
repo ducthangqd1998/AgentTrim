@@ -1,3 +1,4 @@
+use crate::cleanup_plan::Plans;
 use crate::retention::{Automation, MAX_PROJECT_RULES, Policy, ProjectRule, Schedule};
 use agenttrim_scanner::{Provider, Source};
 use serde::{Deserialize, Serialize};
@@ -96,6 +97,9 @@ pub struct Change {
 struct Inner {
     settings: Settings,
     scope_revision: u64,
+    /// Bumped whenever something that decides what a rule deletes changes: a provider rule,
+    /// a project rule, or a pin. Appearance and schedule changes leave it alone.
+    rules_revision: u64,
     read_warning: bool,
     next_id: u64,
     candidates: BTreeMap<Provider, (u64, PathBuf)>,
@@ -198,6 +202,7 @@ impl Store {
             inner: Mutex::new(Inner {
                 settings,
                 scope_revision: 0,
+                rules_revision: 0,
                 read_warning,
                 next_id: 0,
                 candidates: BTreeMap::new(),
@@ -228,6 +233,12 @@ impl Store {
             })
             .collect();
         Ok((inner.scope_revision, sources))
+    }
+
+    /// The scan scope and rules revisions, read together.
+    pub fn revisions(&self) -> Result<(u64, u64), String> {
+        let inner = self.lock()?;
+        Ok((inner.scope_revision, inner.rules_revision))
     }
 
     /// The cleanup rule for a provider. A provider without one has no rule.
@@ -436,6 +447,7 @@ pub fn save_settings(
 #[tauri::command]
 pub fn save_retention(
     store: State<'_, Store>,
+    plans: State<'_, Plans>,
     provider: Provider,
     policy: Policy,
 ) -> Result<View, String> {
@@ -451,7 +463,12 @@ pub fn save_retention(
         next.retention.insert(provider, policy);
     }
     store.persist(&next)?;
-    // Rules decide what a cleanup removes, not what a scan reads: the scan scope stays.
+    // Rules decide what a cleanup removes, not what a scan reads: the scan scope stays, and
+    // reviews made under the old rule must be made again.
+    if inner.settings.retention != next.retention {
+        inner.rules_revision += 1;
+        plans.clear_rules();
+    }
     inner.settings = next;
     Ok(view(&inner))
 }
@@ -460,6 +477,7 @@ pub fn save_retention(
 #[tauri::command]
 pub fn save_project_rule(
     store: State<'_, Store>,
+    plans: State<'_, Plans>,
     project: String,
     rule: Option<ProjectRule>,
 ) -> Result<View, String> {
@@ -485,6 +503,10 @@ pub fn save_project_rule(
         }
     }
     store.persist(&next)?;
+    if inner.settings.projects != next.projects {
+        inner.rules_revision += 1;
+        plans.clear_rules();
+    }
     inner.settings = next;
     Ok(view(&inner))
 }

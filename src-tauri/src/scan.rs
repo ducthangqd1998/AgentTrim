@@ -1,4 +1,4 @@
-use crate::settings::Store;
+use crate::{cleanup_plan::Plans, settings::Store};
 use agenttrim_scanner::{Cancelled, Coverage, Entry, Inventory, Provider, Source, decimal_bytes};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -118,8 +118,9 @@ impl ScanState {
         Ok((snapshot.info(), entries))
     }
 
-    /// Marks a cleanup as running, so no scan starts until `end_cleanup`.
-    pub fn begin_cleanup(&self) -> Result<(), String> {
+    /// Marks a cleanup as running, so no scan starts until the guard is dropped, however the
+    /// cleanup ends: an early return, an error or a panic.
+    pub fn begin_cleanup(&self) -> Result<CleanupGuard<'_>, String> {
         let mut inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
         if inner.running.is_some() {
             return Err("Wait for the scan to finish.".into());
@@ -128,7 +129,7 @@ impl ScanState {
             return Err("A cleanup is already running.".into());
         }
         inner.cleaning = true;
-        Ok(())
+        Ok(CleanupGuard(self))
     }
 
     /// Whether a scan or a cleanup is running.
@@ -138,10 +139,17 @@ impl ScanState {
             .map_or(true, |inner| inner.running.is_some() || inner.cleaning)
     }
 
-    pub fn end_cleanup(&self) {
-        if let Ok(mut inner) = self.0.lock() {
-            inner.cleaning = false;
+    /// The current snapshot's scan ID and scan info, if it may be cleaned from.
+    pub fn current(&self) -> Result<(u64, ScanInfo), String> {
+        let inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
+        let snapshot = inner
+            .snapshot
+            .as_ref()
+            .ok_or("This snapshot has been replaced. Scan again.")?;
+        if snapshot.summary.restored {
+            return Err(RESTORED.into());
         }
+        Ok((snapshot.summary.scan_id, snapshot.info()))
     }
 
     pub fn stop(&self) {
@@ -151,6 +159,65 @@ impl ScanState {
             job.cancel.store(true, Ordering::Relaxed);
         }
     }
+}
+
+/// Held while a cleanup changes provider storage. Dropping it lets scans start again.
+#[must_use]
+pub struct CleanupGuard<'a>(&'a ScanState);
+
+impl Drop for CleanupGuard<'_> {
+    fn drop(&mut self) {
+        // A poisoned lock still holds the flag; clear it so later scans are not refused.
+        let mut inner = match self.0.0.lock() {
+            Ok(inner) => inner,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        inner.cleaning = false;
+    }
+}
+
+/// Issue codes that describe labels or deliberately skipped paths, not missing bytes.
+const INFORMATIONAL: [&str; 3] = [
+    "unavailableProjectMetadata",
+    "skippedSensitiveName",
+    "skippedLinkOrMount",
+];
+
+/// Why a source's scan result is incomplete, or `None` when it counted every byte it could
+/// see. A code AgentTrim does not know counts as incomplete.
+pub fn incomplete(coverage: &Coverage) -> Option<String> {
+    if !coverage.recognized {
+        return Some("Its storage could not be scanned.".into());
+    }
+    let missing: Vec<&str> = coverage
+        .issues
+        .keys()
+        .map(String::as_str)
+        .filter(|code| !INFORMATIONAL.contains(code))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let reasons: Vec<&str> = missing
+        .iter()
+        .map(|code| match *code {
+            "entryLimit" => "the scan reached its file limit",
+            "depthLimit" => "some folders are nested too deeply",
+            "permissionDenied" | "ioError" | "missingPath" => "some files could not be read",
+            "unsafeOrUnsupportedRoot" | "unsupportedLayout" | "unsupportedPlatform" => {
+                "its folder could not be read safely"
+            }
+            "skippedSpecialFile" => "some special files were skipped",
+            _ => "the scan reported an unexpected issue",
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Some(format!(
+        "Its scan is incomplete: {} ({}).",
+        reasons.join("; "),
+        missing.join(", ")
+    ))
 }
 
 #[derive(Clone, Serialize)]
@@ -221,18 +288,10 @@ impl Snapshot {
             group.count += 1;
             group.modified_at = group.modified_at.max(entry.modified_at);
         }
-        // Informational codes describe labels or deliberately skipped paths, not missing bytes.
-        let partial = inventory.sources.iter().any(|source| {
-            !source.recognized
-                || source.issues.keys().any(|code| {
-                    !matches!(
-                        code.as_str(),
-                        "unavailableProjectMetadata"
-                            | "skippedSensitiveName"
-                            | "skippedLinkOrMount"
-                    )
-                })
-        });
+        let partial = inventory
+            .sources
+            .iter()
+            .any(|source| incomplete(source).is_some());
         let summary = Summary {
             scan_id,
             scope_revision,
@@ -383,6 +442,10 @@ fn finish(
                 })
                 .is_ok()
         });
+        if matches!(published, Ok(Some(true))) {
+            // Reviews of the replaced snapshot must not run against the new one.
+            app.state::<Plans>().clear();
+        }
         if let (Ok(Some(true)), Some(path), Ok(data)) = (&published, cache, saved) {
             // A missing cache only means the next launch starts empty.
             let _ = write_cache(&path, &data);
@@ -636,5 +699,49 @@ mod tests {
             .snapshot
             .as_ref()
             .map(|snapshot| snapshot.summary.clone())
+    }
+
+    #[test]
+    fn a_cleanup_releases_the_scan_lock_however_it_ends() {
+        let state = ScanState::default();
+        let early = |state: &ScanState| -> Result<(), String> {
+            let _guard = state.begin_cleanup()?;
+            Err("failed early".into())
+        };
+        assert!(early(&state).is_err());
+        assert!(!state.busy());
+
+        let caught = panic::catch_unwind(AssertUnwindSafe(|| {
+            let _guard = state.begin_cleanup().unwrap();
+            panic!("provider call panicked");
+        }));
+        assert!(caught.is_err());
+        assert!(!state.busy());
+
+        // Two cleanups compete: the second is refused while the first holds the guard.
+        let first = state.begin_cleanup().unwrap();
+        assert!(state.busy());
+        assert_eq!(
+            state.begin_cleanup().err().as_deref(),
+            Some("A cleanup is already running.")
+        );
+        drop(first);
+        assert!(state.begin_cleanup().is_ok());
+    }
+
+    #[test]
+    fn incomplete_coverage_is_classified_once() {
+        let coverage = |recognized, codes: &[&str]| Coverage {
+            provider: Provider::Codex,
+            recognized,
+            issues: codes.iter().map(|code| ((*code).to_owned(), 1)).collect(),
+        };
+        assert!(incomplete(&coverage(true, &[])).is_none());
+        assert!(incomplete(&coverage(true, &INFORMATIONAL)).is_none());
+        assert!(incomplete(&coverage(false, &[])).is_some());
+        for code in ["entryLimit", "depthLimit", "ioError", "brandNew"] {
+            let reason = incomplete(&coverage(true, &[code])).unwrap();
+            assert!(reason.contains(code), "{reason}");
+        }
     }
 }

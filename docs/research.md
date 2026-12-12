@@ -49,4 +49,19 @@ The links below pin the public source inspected on 2026-11-20. Findings about im
 3. **Antigravity project mapping.** In a disposable test snapshot, check `conversation_summaries.db` for the ID, `workspace_uris`, and `project_id`, then compare with the project registry and native UI. Include standalone, multi-folder, worktree, remote URI, renamed project, and conflicting or missing metadata cases. Keep `Unassigned` for the first release until the match rate and ambiguity cases are known. Track explicit standalone separately from missing or unreadable metadata when evidence permits.
 4. **Codex App Server follow-up.** `thread/list` can run scan-and-repair by default. Current docs expose `useStateDbOnly` to skip that path. Check flag availability on the target version and check subprocess startup for writes separately before treating it as a read-only integration. `thread/loaded/list` reports the server's loaded IDs. Validate the scope against multiple local writers before using it to infer inactivity. Any future cleanup uses official provider operations with a preview of the full descendant scope. [Codex thread listing](https://learn.chatgpt.com/docs/app-server#list-threads-with-pagination--filters) · [Loaded threads](https://learn.chatgpt.com/docs/app-server#list-loaded-threads) · [Delete a thread](https://learn.chatgpt.com/docs/app-server#delete-a-thread)
 
+## Codex thread deletion scope
+
+**Status: not verified (S07).** Checked on 2026-12-13, macOS 26 (Darwin 25.6), with no Codex CLI installed on the review machine and no isolated test profile. No personal Codex data was used. The ignored tests in `src-tauri/src/cleanup.rs` (`codex_deletes_a_thread_and_the_backup_keeps_it`, `codex_deletes_compressed_and_archived_threads`) still need a machine with the CLI.
+
+What is known from the app server documentation and the existing tests: `thread/delete` removes a thread's rollout and state records, and also removes threads it spawned, so a later request for one of those is refused as "no rollout found". What is not known: where a rollout records its parent (the `session_meta` record is the likely place), whether a descendant can live in another project or in `archived_sessions/`, and whether deletion recurses past one level.
+
+Because the scope is unproven, AgentTrim does not try to predict it (S08 safe branch). Before the first `thread/delete`, it hard-links every rollout under `sessions/` and `archived_sessions/` that is not in the selection into the backup, and refuses the whole cleanup if any of them cannot be backed up. After Codex returns, links to rollouts still in place are dropped; rollouts Codex removed stay in the backup and are reported by thread ID. A fake provider in the unit tests covers a parent with one child, a failed backup (no request is sent), and a thread with both an active and an archived file (requested and counted once).
+
+To verify, in a disposable `CODEX_HOME` with synthetic prompts:
+
+1. Record the CLI version and OS. Create a parent thread, let it spawn a subagent thread, and create one unrelated thread, one in another working directory, and archive one child.
+2. Before deleting, record every rollout path, its first record, and `thread/list` output for active and archived threads.
+3. Delete only the parent, then the parent and child together, then a child whose parent is in another project. After each, diff the rollout list and the AgentTrim backup.
+4. If a parent link is found in rollout metadata, add it to the scanner and show descendants in the review; until then keep the safety net above.
+
 AgentTrim's product hypothesis remains an inventory of where local storage goes. Try the [screen walkthroughs](ux.md) with compressed rollouts, Antigravity conversations that use several storage locations, and rows with incomplete project metadata.

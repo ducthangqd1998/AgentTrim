@@ -52,6 +52,7 @@ import {
   providers,
   runCleanup,
   runAutoCleanup,
+  reviewRetention,
   runRetention,
   sample,
   samplePage,
@@ -2064,6 +2065,10 @@ function autoNotice(result: AutoReport) {
     parts.push(
       `${result.failed.toLocaleString()} failed${result.firstFailure ? ` (${shortFailureReason(result.firstFailure)})` : ""}`,
     );
+  if (result.kept)
+    parts.push(
+      `${result.kept.toLocaleString()} kept (excluded path or no project)`,
+    );
   for (const skip of result.skipped)
     parts.push(`Skipped ${providerNames[skip.provider]}: ${skip.reason}`);
   return {
@@ -2079,6 +2084,12 @@ function cleanupNotice(result: CleanupReport) {
   if (result.backup?.kind === "trash") parts.push("Backup in Trash");
   else if (result.backup?.kind === "folder")
     parts.push(`Backup at ${result.backup.path}`);
+  if (result.alsoRemoved?.length)
+    parts.push(
+      `Codex also removed ${result.alsoRemoved.length.toLocaleString()} subagent ${result.alsoRemoved.length === 1 ? "thread" : "threads"} (in backup)`,
+    );
+  if (result.skipped?.length)
+    parts.push(`${result.skipped.length.toLocaleString()} kept (excluded path)`);
   if (result.failed.length)
     parts.push(
       `${result.failed.length.toLocaleString()} failed (${shortFailureReason(result.failed[0].reason)})`,
@@ -2134,6 +2145,17 @@ function CleanupProgressBar({ progress }: { progress: CleanupProgress }) {
   );
 }
 
+/** Conversations a cleanup leaves alone because they hold an excluded path. */
+function ExcludedNote({ count, bytes }: { count: number; bytes: string }) {
+  return (
+    <p class="sheet-note">
+      {count.toLocaleString()} {count === 1 ? "conversation is" : "conversations are"}{" "}
+      kept ({formatSize(bytes)}): {count === 1 ? "it contains" : "each contains"} an
+      excluded path. Totals above leave {count === 1 ? "it" : "them"} out.
+    </p>
+  );
+}
+
 function CleanupDialog({
   selection,
   label,
@@ -2150,10 +2172,21 @@ function CleanupDialog({
   const [plan, setPlan] = useState<CleanupPlan | null>(null);
   const [error, setError] = useState("");
   const [running, setRunning] = useState(false);
+  /** Bumped to review again after a confirmation failed and used up the plan. */
+  const [review, setReview] = useState(0);
+  const [stale, setStale] = useState(false);
   const progress = useCleanupProgress(running);
 
   useEffect(() => {
     dialog.current?.showModal();
+  }, []);
+
+  useEffect(() => {
+    // A new selection or review drops the old plan first, so Delete is never enabled for a
+    // list the user has not seen.
+    setPlan(null);
+    setError("");
+    setStale(false);
     let live = true;
     planCleanup(selection)
       .then((next) => live && setPlan(next))
@@ -2161,14 +2194,19 @@ function CleanupDialog({
     return () => {
       live = false;
     };
-  }, [selection]);
+  }, [selection, review]);
 
   async function confirm() {
+    if (!plan || plan.planId === null || running) return;
+    const planId = plan.planId;
     setRunning(true);
     setError("");
     try {
-      onDone(await runCleanup(selection));
+      onDone(await runCleanup(planId));
     } catch (failure) {
+      // The plan is used up either way; a new review is needed to try again.
+      setPlan(null);
+      setStale(true);
       setError(String(failure));
       setRunning(false);
     }
@@ -2208,9 +2246,12 @@ function CleanupDialog({
         <p class="sheet-note">
           {selection.provider === "claude"
             ? "Moves session files to Trash; open sessions are skipped."
-            : "Backup goes to Trash."}
+            : selection.provider === "codex"
+              ? "Backup goes to Trash. Codex also deletes subagent threads; they are backed up too."
+              : "Backup goes to Trash."}
         </p>
       )}
+      {plan && plan.excluded > 0 && <ExcludedNote count={plan.excluded} bytes={plan.excludedBytes} />}
       {running && (
         <CleanupProgressBar
           progress={progress ?? { done: 0, total: count, currentId: "" }}
@@ -2229,6 +2270,16 @@ function CleanupDialog({
         </p>
       )}
       <div class="sheet-actions">
+        {stale && (
+          <button
+            type="button"
+            class="tb-btn"
+            disabled={running}
+            onClick={() => setReview((value) => value + 1)}
+          >
+            Review again
+          </button>
+        )}
         <button
           type="button"
           class="tb-btn"
@@ -2241,7 +2292,7 @@ function CleanupDialog({
         <button
           type="button"
           class="tb-btn destructive"
-          disabled={!plan || !!plan.blocker || running}
+          disabled={!plan || plan.planId === null || !!plan.blocker || running}
           onClick={() => void confirm()}
         >
           {running ? (
@@ -2490,6 +2541,8 @@ function RuleRow({
   else if (!plan.count) preview = active ? "Nothing to delete." : "";
   else
     preview = `${plan.count.toLocaleString()} ${plan.count === 1 ? "conversation" : "conversations"} · ${formatSize(plan.bytes)} · ${plan.projects.length.toLocaleString()} ${plan.projects.length === 1 ? "project" : "projects"}`;
+  if (plan && plan.excluded > 0)
+    preview += `${preview ? " · " : ""}${plan.excluded.toLocaleString()} kept by exclusions`;
   const ownAge = plan?.providerAgeDays ?? null;
   const hasAction = !!(plan && plan.count > 0);
   const inlineNote =
@@ -2629,8 +2682,10 @@ function AutomationRow({
         : "nothing to delete"
     }.`;
     if (last.failed) status += ` ${last.failed.toLocaleString()} not deleted.`;
-    if (last.skipped.length)
-      status += ` Skipped ${last.skipped.map((skip) => providerNames[skip.provider]).join(", ")}.`;
+    if (last.kept)
+      status += ` ${last.kept.toLocaleString()} kept by exclusions or unknown project.`;
+    for (const skip of last.skipped)
+      status += ` Skipped ${providerNames[skip.provider]}: ${skip.reason}`;
   }
   return (
     <li class="source-row rule-row automation-row">
@@ -2701,25 +2756,40 @@ function RetentionDialog({
   const [plan, setPlan] = useState<RetentionPlan | null>(null);
   const [error, setError] = useState("");
   const [running, setRunning] = useState(false);
+  /** Bumped to review again after a confirmation failed and used up the plan. */
+  const [review, setReview] = useState(0);
+  const [stale, setStale] = useState(false);
   const progress = useCleanupProgress(running);
 
   useEffect(() => {
     dialog.current?.showModal();
+  }, []);
+
+  useEffect(() => {
+    // A new snapshot, provider or project drops the old plan at once: Delete stays off
+    // until the list for the new one arrives, and a late answer for the old one is ignored.
+    setPlan(null);
+    setError("");
+    setStale(false);
     let live = true;
-    planRetention(scanId, provider, project)
+    reviewRetention(scanId, provider, project)
       .then((next) => live && setPlan(next))
       .catch((failure) => live && setError(String(failure)));
     return () => {
       live = false;
     };
-  }, [scanId, provider, project]);
+  }, [scanId, provider, project, review]);
 
   async function confirm() {
+    if (!plan || plan.planId === null || running) return;
+    const planId = plan.planId;
     setRunning(true);
     setError("");
     try {
-      onDone(await runRetention(scanId, provider, project));
+      onDone(await runRetention(planId));
     } catch (failure) {
+      setPlan(null);
+      setStale(true);
       setError(String(failure));
       setRunning(false);
     }
@@ -2807,6 +2877,7 @@ function RetentionDialog({
       {plan && count === 0 && (
         <p class="sheet-note">Nothing matches this rule now.</p>
       )}
+      {plan && plan.excluded > 0 && <ExcludedNote count={plan.excluded} bytes={plan.excludedBytes} />}
       {plan?.blocker && (
         <p class="sheet-alert" role="alert">
           <CircleAlert size={13} aria-hidden="true" />
@@ -2820,6 +2891,16 @@ function RetentionDialog({
         </p>
       )}
       <div class="sheet-actions">
+        {stale && (
+          <button
+            type="button"
+            class="tb-btn"
+            disabled={running}
+            onClick={() => setReview((value) => value + 1)}
+          >
+            Review again
+          </button>
+        )}
         <button
           type="button"
           class="tb-btn"
@@ -2832,7 +2913,9 @@ function RetentionDialog({
         <button
           type="button"
           class="tb-btn destructive"
-          disabled={!plan || !count || !!plan.blocker || running}
+          disabled={
+            !plan || !count || plan.planId === null || !!plan.blocker || running
+          }
           onClick={() => void confirm()}
         >
           {running ? (

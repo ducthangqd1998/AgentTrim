@@ -15,6 +15,7 @@
     "allow-plan-cleanup",
     "allow-run-cleanup",
     "allow-plan-retention",
+    "allow-review-retention",
     "allow-run-retention",
     "allow-save-retention",
     "allow-save-project-rule",

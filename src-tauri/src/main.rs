@@ -1,12 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cleanup;
+mod cleanup_plan;
 mod retention;
 mod scan;
 mod settings;
 
 use cleanup::{plan_cleanup, run_cleanup};
-use retention::{plan_retention, run_auto_cleanup, run_retention};
+use retention::{plan_retention, review_retention, run_auto_cleanup, run_retention};
 use scan::{cancel_scan, get_snapshot, list_entries, start_scan};
 use settings::{
     get_settings, pick_source, save_automation, save_project_rule, save_retention, save_settings,
@@ -35,6 +36,7 @@ fn main() -> tauri::Result<()> {
                 sources.as_ref().map(|(_, sources)| sources.as_slice()),
             );
             app.manage(store);
+            app.manage(cleanup_plan::Plans::default());
             app.manage(scans);
             Ok(())
         })
@@ -49,6 +51,7 @@ fn main() -> tauri::Result<()> {
             plan_cleanup,
             run_cleanup,
             plan_retention,
+            review_retention,
             run_retention,
             save_retention,
             save_project_rule,

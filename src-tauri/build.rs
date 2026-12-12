@@ -10,6 +10,7 @@ fn main() {
         "plan_cleanup",
         "run_cleanup",
         "plan_retention",
+        "review_retention",
         "run_retention",
         "save_retention",
         "save_project_rule",

@@ -24,6 +24,8 @@ export type AutoSummary = {
   deleted: number;
   bytes: number;
   failed: number;
+  /** Conversations a rule selected but an exclusion or a missing project kept. */
+  kept?: number;
   skipped: { provider: Provider; reason: string }[];
 };
 /** When rules run without being applied by hand. */
@@ -184,23 +186,34 @@ export type CleanupSelection = {
   project: string | null;
   conversationIds: string[] | null;
 };
+/** A reviewed manual cleanup. Confirm it with its `planId`; Rust keeps the list. */
 export type CleanupPlan = {
+  /** Null when nothing can run, such as when every conversation is excluded. */
+  planId: number | null;
   provider: Provider;
   count: number;
   bytes: string;
+  /** Selected conversations kept because they hold an excluded path. */
+  excluded: number;
+  excludedBytes: string;
   tool: string | null;
   blocker: string | null;
 };
+export type CleanupFailure = { conversationId: string; reason: string };
 export type CleanupReport = {
   deleted: number;
   bytes: string;
-  failed: { conversationId: string; reason: string }[];
+  failed: CleanupFailure[];
+  /** Left alone on purpose before anything was written, such as excluded paths. */
+  skipped: CleanupFailure[];
+  /** Other conversations the provider removed too (Codex subagent threads), backed up. */
+  alsoRemoved: string[];
   backup: { kind: "trash"; name: string } | { kind: "folder"; path: string } | null;
 };
 export const planCleanup = (selection: CleanupSelection) =>
   invoke<CleanupPlan>("plan_cleanup", { selection });
-export const runCleanup = (selection: CleanupSelection) =>
-  invoke<CleanupReport>("run_cleanup", { selection });
+export const runCleanup = (planId: number) =>
+  invoke<CleanupReport>("run_cleanup", { planId });
 
 export function startScan(onMessage: (message: Progress) => void) {
   const onProgress = new Channel<Progress>();
@@ -363,6 +376,8 @@ export const listenCleanupProgress = (
       )
     : Promise.resolve(() => {});
 export type RetentionPlan = {
+  /** Set by a review only; the Settings preview confirms nothing. */
+  planId: number | null;
   provider: Provider;
   count: number;
   bytes: string;
@@ -370,6 +385,9 @@ export type RetentionPlan = {
   entries: EntryPreview[];
   /** The safeguards keep the provider above its size limit. */
   overCap: boolean;
+  /** Conversations the rule selects but an exclusion protects; not in count or bytes. */
+  excluded: number;
+  excludedBytes: string;
   blocker: string | null;
   /** The provider's own automatic deletion age, if it has one. */
   providerAgeDays: number | null;
@@ -380,6 +398,7 @@ export const saveRetention = (provider: Provider, policy: Policy) =>
   invoke<Settings>("save_retention", { provider, policy });
 export const saveProjectRule = (project: string, rule: ProjectRule | null) =>
   invoke<Settings>("save_project_rule", { project, rule });
+/** Totals for the Settings preview. Confirms nothing. */
 export const planRetention = (
   scanId: number,
   provider: Provider,
@@ -390,16 +409,19 @@ export const planRetention = (
     provider,
     project: project ?? null,
   });
-export const runRetention = (
+/** The list a review dialog shows, kept by Rust under `planId` until confirmed once. */
+export const reviewRetention = (
   scanId: number,
   provider: Provider,
   project?: string | null,
 ) =>
-  invoke<CleanupReport>("run_retention", {
+  invoke<RetentionPlan>("review_retention", {
     scanId,
     provider,
     project: project ?? null,
   });
+export const runRetention = (planId: number) =>
+  invoke<CleanupReport>("run_retention", { planId });
 export type AutoReport = AutoSummary & {
   at: number;
   firstFailure: string | null;

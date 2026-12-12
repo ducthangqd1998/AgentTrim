@@ -13,7 +13,8 @@
 //! putting the files back restores it. Sessions that Claude Code has open are left alone.
 
 use crate::{
-    scan::{ScanInfo, ScanState, Selection},
+    cleanup_plan::{Context, Plans, Stored},
+    scan::{CleanupGuard, ScanInfo, ScanState, Selection},
     settings::Store,
 };
 use agenttrim_scanner::{Entry, Provider, decimal_bytes};
@@ -47,10 +48,16 @@ const CODEX_BATCH: usize = 16;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
+    /// Confirms exactly this list with `run_cleanup`. `None` when there is nothing to run.
+    plan_id: Option<u64>,
     provider: Provider,
     count: usize,
     #[serde(serialize_with = "decimal_bytes")]
     bytes: u64,
+    /// Selected conversations left out because deleting them would touch an excluded path.
+    excluded: usize,
+    #[serde(serialize_with = "decimal_bytes")]
+    excluded_bytes: u64,
     /// The provider tool that performs the deletion, if found.
     tool: Option<String>,
     /// Why the cleanup cannot run now. The UI shows it and disables the action.
@@ -64,43 +71,84 @@ pub struct Report {
     #[serde(serialize_with = "decimal_bytes")]
     pub(crate) bytes: u64,
     pub(crate) failed: Vec<Failure>,
+    /// Conversations left alone on purpose before anything was written, such as ones that
+    /// hold an excluded path.
+    pub(crate) skipped: Vec<Failure>,
+    /// Other conversations the provider removed along with the selected ones, such as Codex
+    /// subagent threads. Their files are in the backup.
+    pub(crate) also_removed: Vec<String>,
     /// Where the backup went: the Trash, or a folder that could not be moved there.
     pub(crate) backup: Option<Backup>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Failure {
-    conversation_id: String,
+    pub(crate) conversation_id: String,
     pub(crate) reason: String,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Backup {
     Trash { name: String },
     Folder { path: String },
 }
 
+/// Deletes Codex threads by ID under a Codex home; one outcome per ID, in order.
+type CodexDelete =
+    fn(&Path, &Path, &[&str], &mut dyn FnMut(usize, usize, &str)) -> Vec<Result<(), String>>;
+
 /// Everything needed to act on one selection, resolved and checked.
 pub(crate) struct Job {
     provider: Provider,
     root: PathBuf,
+    /// The source's exclusions, relative to `root`. Nothing under them is ever moved.
+    exclusions: Vec<PathBuf>,
     entries: Vec<Entry>,
+    /// Entries taken out of the selection before anything runs, with the reason.
+    skipped: Vec<(Entry, String)>,
     tool: Result<PathBuf, String>,
     /// For Antigravity: the app data directory name relative to `~/.gemini`.
     app_data_dir: Option<String>,
     /// When the scan that found the entries started, in seconds since the epoch. A file
     /// changed later may be in use again, so its conversation is left alone.
     scanned_at: i64,
+    codex_delete: CodexDelete,
 }
 
-fn prepare(app: &AppHandle, selection: &Selection) -> Result<Job, String> {
-    let (scan, entries) = app.state::<ScanState>().select(selection)?;
-    prepare_entries(app, selection.provider, scan, entries)
+impl Job {
+    pub(crate) fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub(crate) fn skipped(&self) -> impl Iterator<Item = &Entry> {
+        self.skipped.iter().map(|(entry, _)| entry)
+    }
+}
+
+/// The excluded path that acting on `entry` would reach, if any. Paths are compared by
+/// component, so an exclusion of `a/excluded` does not cover `a/excluded-old`. An exclusion
+/// inside one of the entry's folders counts: moving the folder would carry it along.
+pub(crate) fn protected_path<'a>(entry: &Entry, exclusions: &'a [PathBuf]) -> Option<&'a Path> {
+    entry.paths.iter().find_map(|relative| {
+        let relative = Path::new(relative);
+        exclusions
+            .iter()
+            .find(|excluded| excluded.starts_with(relative) || relative.starts_with(excluded))
+            .map(PathBuf::as_path)
+    })
+}
+
+fn excluded_reason(path: &Path) -> String {
+    format!(
+        "Kept: it contains the excluded path {}. Remove the exclusion to delete it.",
+        path.display()
+    )
 }
 
 /// Resolves and checks a cleanup of `entries`, all from `provider`, found by `scan`.
+/// Entries that hold an excluded path are taken out of the job, never acted on.
 pub(crate) fn prepare_entries(
     app: &AppHandle,
     provider: Provider,
@@ -118,10 +166,9 @@ pub(crate) fn prepare_entries(
     if current != revision {
         return Err("Sources changed since this scan. Scan again before deleting.".into());
     }
-    let root = sources
+    let source = sources
         .into_iter()
         .find(|source| source.provider == provider)
-        .map(|source| source.root)
         .ok_or("This source is no longer enabled. Scan again before deleting.")?;
     if let Some(entry) = entries
         .iter()
@@ -132,6 +179,8 @@ pub(crate) fn prepare_entries(
             entry.conversation_id
         ));
     }
+    let root = source.root;
+    let (entries, skipped) = split_protected(entries, &source.exclusions);
     let home = app.path().home_dir().map_err(|error| error.to_string())?;
     let (tool, app_data_dir) = match provider {
         Provider::Codex => (find_codex(&home), None),
@@ -150,14 +199,41 @@ pub(crate) fn prepare_entries(
     Ok(Job {
         provider,
         root,
+        exclusions: source.exclusions,
         entries,
+        skipped,
         tool,
         app_data_dir,
         scanned_at,
+        codex_delete,
     })
 }
 
+/// Splits entries into the ones a cleanup may act on and the ones an exclusion protects.
+fn split_protected(
+    entries: Vec<Entry>,
+    exclusions: &[PathBuf],
+) -> (Vec<Entry>, Vec<(Entry, String)>) {
+    let mut allowed = Vec::with_capacity(entries.len());
+    let mut skipped = Vec::new();
+    for entry in entries {
+        match protected_path(&entry, exclusions).map(excluded_reason) {
+            Some(reason) => skipped.push((entry, reason)),
+            None => allowed.push(entry),
+        }
+    }
+    (allowed, skipped)
+}
+
 pub(crate) fn blocker(job: &Job) -> Option<String> {
+    if job.entries.is_empty() {
+        return Some(if job.skipped.is_empty() {
+            "No conversations are selected.".into()
+        } else {
+            "Every selected conversation contains an excluded path, so nothing will be deleted."
+                .into()
+        });
+    }
     if let Err(message) = &job.tool {
         return Some(message.clone());
     }
@@ -173,60 +249,103 @@ pub(crate) fn blocker(job: &Job) -> Option<String> {
     }
 }
 
+/// The current snapshot, sources and rules, as a plan made now would depend on them.
+pub(crate) fn context(app: &AppHandle, rules: bool) -> Result<(Context, ScanInfo), String> {
+    let (scan_id, scan) = app.state::<ScanState>().current()?;
+    let (scope_revision, rules_revision) = app.state::<Store>().revisions()?;
+    Ok((
+        Context {
+            scan_id,
+            scope_revision,
+            rules_revision: rules.then_some(rules_revision),
+        },
+        scan,
+    ))
+}
+
 #[tauri::command]
 pub async fn plan_cleanup(app: AppHandle, selection: Selection) -> Result<Plan, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let job = prepare(&app, &selection)?;
+        let (scan, entries) = app.state::<ScanState>().select(&selection)?;
+        let (scope_revision, _) = app.state::<Store>().revisions()?;
+        let job = prepare_entries(&app, selection.provider, scan, entries)?;
+        let blocker = blocker(&job);
+        let plan_id = if job.entries.is_empty() {
+            None
+        } else {
+            Some(app.state::<Plans>().insert(Stored {
+                context: Context {
+                    scan_id: selection.scan_id,
+                    scope_revision,
+                    rules_revision: None,
+                },
+                scan,
+                provider: selection.provider,
+                project: selection.project.clone(),
+                entries: job.entries.clone(),
+            })?)
+        };
         Ok(Plan {
+            plan_id,
             provider: job.provider,
             count: job.entries.len(),
-            bytes: job.entries.iter().map(|entry| entry.bytes).sum(),
+            bytes: total_bytes(&job.entries),
+            excluded: job.skipped.len(),
+            excluded_bytes: total_bytes(job.skipped()),
             tool: job
                 .tool
                 .as_ref()
                 .ok()
                 .filter(|path| !path.as_os_str().is_empty())
                 .map(|path| path.display().to_string()),
-            blocker: blocker(&job),
+            blocker,
         })
     })
     .await
     .map_err(|_| "Could not prepare the cleanup.".to_owned())?
 }
 
-#[tauri::command]
-pub async fn run_cleanup(app: AppHandle, selection: Selection) -> Result<Report, String> {
-    tauri::async_runtime::spawn_blocking(move || run_job(&app, &prepare(&app, &selection)?))
-        .await
-        .map_err(|_| "The cleanup stopped unexpectedly.".to_owned())?
+pub(crate) fn total_bytes<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> u64 {
+    entries
+        .into_iter()
+        .fold(0u64, |sum, entry| sum.saturating_add(entry.bytes))
 }
 
-/// Runs a prepared cleanup. No scan runs meanwhile.
-pub(crate) fn run_job(app: &AppHandle, job: &Job) -> Result<Report, String> {
+/// Deletes the conversations of a reviewed manual selection, and nothing else.
+#[tauri::command]
+pub async fn run_cleanup(app: AppHandle, plan_id: u64) -> Result<Report, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<ScanState>();
+        let guard = state.inner().begin_cleanup()?;
+        let (current, _) = context(&app, false)?;
+        let plan = app.state::<Plans>().take(plan_id, current)?;
+        let job = prepare_entries(&app, plan.provider, plan.scan, plan.entries)?;
+        run_job(&app, &job, &guard)
+    })
+    .await
+    .map_err(|_| "The cleanup stopped unexpectedly.".to_owned())?
+}
+
+/// Runs a prepared cleanup. The guard proves that no scan or other cleanup runs meanwhile.
+pub(crate) fn run_job(app: &AppHandle, job: &Job, _guard: &CleanupGuard) -> Result<Report, String> {
     if let Some(message) = blocker(job) {
         return Err(message);
     }
-    let state = app.state::<ScanState>();
-    state.begin_cleanup()?;
     let staging = app
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())
-        .and_then(|dir| backup_folder(&dir));
-    let result = staging.and_then(|staging| {
-        execute_with(job, &staging, &mut |done, total, current_id| {
-            let _ = app.emit(
-                "cleanup:progress",
-                CleanupProgress {
-                    done,
-                    total,
-                    current_id: current_id.to_owned(),
-                },
-            );
-        })
-    });
-    state.end_cleanup();
-    result
+        .and_then(|dir| backup_folder(&dir))?;
+    execute_with(job, &staging, &mut |done, total, current_id| {
+        let _ = app.emit(
+            "cleanup:progress",
+            CleanupProgress {
+                done,
+                total,
+                current_id: current_id.to_owned(),
+            },
+        );
+    })
 }
 
 fn backup_folder(data_dir: &Path) -> Result<PathBuf, String> {
@@ -244,7 +363,12 @@ fn execute_with(
     staging: &Path,
     on_progress: &mut dyn FnMut(usize, usize, &str),
 ) -> Result<Report, String> {
-    let (done, failed) = delete_backed_up(job, staging, on_progress)?;
+    let Outcome {
+        done,
+        failed,
+        skipped,
+        also_removed,
+    } = delete_backed_up(job, staging, on_progress)?;
 
     // 4. Hand the backup to the Trash. If that fails, the folder stays where it is.
     let has_backup = has_files(staging);
@@ -263,12 +387,31 @@ fn execute_with(
             },
         })
     };
+    // A conversation ID can name more than one entry, such as a Codex thread in both
+    // `sessions/` and `archived_sessions/`; it counts once.
+    let deleted: HashSet<&str> = done
+        .iter()
+        .map(|entry| entry.conversation_id.as_str())
+        .collect();
     Ok(Report {
-        deleted: done.len(),
-        bytes: done.iter().map(|entry| entry.bytes).sum(),
+        deleted: deleted.len(),
+        bytes: total_bytes(done.iter().copied()),
         failed,
+        skipped,
+        also_removed,
         backup,
     })
+}
+
+/// What steps 1 to 3 of a cleanup did.
+struct Outcome<'a> {
+    /// Entries deleted, each with a backup.
+    done: Vec<&'a Entry>,
+    failed: Vec<Failure>,
+    /// Entries left alone on purpose before anything was written.
+    skipped: Vec<Failure>,
+    /// IDs of other conversations the provider removed too, backed up beforehand.
+    also_removed: Vec<String>,
 }
 
 /// Steps 1 to 3 of a cleanup: the entries deleted, with a backup of each in `staging`, and
@@ -277,10 +420,19 @@ fn delete_backed_up<'a>(
     job: &'a Job,
     staging: &Path,
     on_progress: &mut dyn FnMut(usize, usize, &str),
-) -> Result<(Vec<&'a Entry>, Vec<Failure>), String> {
+) -> Result<Outcome<'a>, String> {
     let tool = job.tool.as_ref().map_err(Clone::clone)?;
     let mut failed = Vec::new();
     let mut done = Vec::new();
+    let mut also_removed = Vec::new();
+    let mut skipped: Vec<Failure> = job
+        .skipped
+        .iter()
+        .map(|(entry, reason)| Failure {
+            conversation_id: entry.conversation_id.clone(),
+            reason: reason.clone(),
+        })
+        .collect();
     // Entries the provider may still have, by index: a conversation ID can name more than one
     // entry, such as a Codex thread in both `sessions/` and `archived_sessions/`.
     let mut kept = HashSet::new();
@@ -292,10 +444,17 @@ fn delete_backed_up<'a>(
         });
     };
 
-    // 1. Check that each entry is as the scan saw it, then back up every file the provider is
-    // about to delete.
+    // 1. Leave out anything that would reach an excluded path, check that each entry is as
+    // the scan saw it, then back up every file the provider is about to delete.
     let mut ready = Vec::new();
     for (index, entry) in job.entries.iter().enumerate() {
+        if let Some(path) = protected_path(entry, &job.exclusions) {
+            skipped.push(Failure {
+                conversation_id: entry.conversation_id.clone(),
+                reason: excluded_reason(path),
+            });
+            continue;
+        }
         match unchanged(&job.root, entry, job.scanned_at)
             .and_then(|()| back_up(&job.root, staging, entry, job.provider))
         {
@@ -307,24 +466,60 @@ fn delete_backed_up<'a>(
     // 2. Delete through the provider, then confirm the files are gone.
     match job.provider {
         Provider::Codex => {
-            let ids: Vec<&str> = ready
+            // Deleting a thread also deletes its subagent threads, which need not be in the
+            // selection. Every other rollout is backed up first, so whatever Codex removes
+            // along with the selection can be put back; if that backup fails, nothing is
+            // deleted.
+            let selected: HashSet<&str> = ready
                 .iter()
-                .map(|index| job.entries[*index].conversation_id.as_str())
+                .flat_map(|index| job.entries[*index].paths.iter().map(String::as_str))
                 .collect();
-            let outcomes = codex_delete(tool, &job.root, &ids, on_progress);
-            let scopes = ["sessions", "archived_sessions"];
-            for (index, outcome) in ready.into_iter().zip(outcomes) {
-                let entry = &job.entries[index];
-                // Deleting a thread also deletes its subagent threads, so a later request for
-                // one of them is refused ("no rollout found") although it is already gone.
-                // What matters is that the files are gone; the backup still holds them.
-                let outcome = match outcome {
-                    Ok(()) => gone(&job.root, entry, &scopes),
-                    Err(reason) => gone(&job.root, entry, &scopes).map_err(|_| reason),
-                };
-                match outcome {
-                    Ok(()) => done.push(entry),
-                    Err(reason) => fail(index, reason, &mut kept),
+            let rest = if ready.is_empty() {
+                Ok(Vec::new())
+            } else {
+                back_up_codex_rest(&job.root, staging, &selected)
+            };
+            match rest {
+                Err(reason) => {
+                    for index in ready.drain(..) {
+                        fail(index, reason.clone(), &mut kept);
+                    }
+                }
+                Ok(rest) => {
+                    // Each thread is asked for once, even when two entries share its ID.
+                    let mut ids: Vec<&str> = Vec::new();
+                    for index in &ready {
+                        let id = job.entries[*index].conversation_id.as_str();
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                    let outcomes = (job.codex_delete)(tool, &job.root, &ids, on_progress);
+                    let by_id: HashMap<&str, &Result<(), String>> =
+                        ids.iter().copied().zip(outcomes.iter()).collect();
+                    let scopes = ["sessions", "archived_sessions"];
+                    for index in ready.drain(..) {
+                        let entry = &job.entries[index];
+                        let unanswered = Err("Codex did not answer.".to_owned());
+                        let outcome = by_id
+                            .get(entry.conversation_id.as_str())
+                            .copied()
+                            .unwrap_or(&unanswered);
+                        // A thread already deleted with its parent is refused ("no rollout
+                        // found"). What matters is that the files are gone; the backup
+                        // still holds them.
+                        let outcome = match outcome {
+                            Ok(()) => gone(&job.root, entry, &scopes),
+                            Err(reason) => {
+                                gone(&job.root, entry, &scopes).map_err(|_| reason.clone())
+                            }
+                        };
+                        match outcome {
+                            Ok(()) => done.push(entry),
+                            Err(reason) => fail(index, reason, &mut kept),
+                        }
+                    }
+                    also_removed = settle_codex_rest(&job.root, staging, &rest);
                 }
             }
         }
@@ -396,7 +591,117 @@ fn delete_backed_up<'a>(
         }
     }
 
-    Ok((done, failed))
+    Ok(Outcome {
+        done,
+        failed,
+        skipped,
+        also_removed,
+    })
+}
+
+/// Most bytes copied, rather than hard-linked, when backing up the Codex rollouts outside a
+/// selection. Past this the cleanup is refused instead of filling the disk.
+const CODEX_COPY_BUDGET: u64 = 2 * 1024 * 1024 * 1024;
+/// Most rollouts and folders examined when backing up the rest of a Codex home.
+const CODEX_REST_LIMIT: usize = 200_000;
+
+/// Hard-links (or, within a budget, copies) every Codex rollout not in `selected` into the
+/// backup, keeping its path. Returns their paths relative to the root. Any failure removes
+/// what was staged and refuses the cleanup.
+fn back_up_codex_rest(
+    root: &Path,
+    staging: &Path,
+    selected: &HashSet<&str>,
+) -> Result<Vec<String>, String> {
+    let mut staged = Vec::new();
+    let mut copied = 0u64;
+    let mut seen = 0usize;
+    let result = (|| {
+        let mut pending: Vec<PathBuf> = ["sessions", "archived_sessions"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        while let Some(relative) = pending.pop() {
+            let dir = inside(root, &relative.to_string_lossy())?;
+            let items = match fs::read_dir(&dir) {
+                Ok(items) => items,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return Err(CODEX_REST_FAILED.to_owned()),
+            };
+            for item in items {
+                seen += 1;
+                if seen > CODEX_REST_LIMIT {
+                    return Err(CODEX_REST_FAILED.to_owned());
+                }
+                let item = item.map_err(|_| CODEX_REST_FAILED.to_owned())?;
+                let kind = item.file_type().map_err(|_| CODEX_REST_FAILED.to_owned())?;
+                let child = relative.join(item.file_name());
+                if kind.is_dir() {
+                    pending.push(child);
+                    continue;
+                }
+                let name = item.file_name();
+                let name = name.to_string_lossy();
+                let text = child.to_string_lossy().into_owned();
+                if !kind.is_file() || !name.starts_with("rollout-") || selected.contains(&*text) {
+                    continue;
+                }
+                let target = staging.join(folder_name(Provider::Codex)).join(&child);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).map_err(|_| CODEX_REST_FAILED.to_owned())?;
+                }
+                if fs::hard_link(item.path(), &target).is_err() {
+                    let len = item.metadata().map(|meta| meta.len()).unwrap_or(u64::MAX);
+                    copied = copied.saturating_add(len);
+                    if copied > CODEX_COPY_BUDGET {
+                        return Err(CODEX_REST_FAILED.to_owned());
+                    }
+                    fs::copy(item.path(), &target).map_err(|_| CODEX_REST_FAILED.to_owned())?;
+                }
+                staged.push(text);
+            }
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(staged),
+        Err(reason) => {
+            for relative in &staged {
+                let _ = fs::remove_file(staging.join(folder_name(Provider::Codex)).join(relative));
+            }
+            Err(reason)
+        }
+    }
+}
+
+const CODEX_REST_FAILED: &str = "Codex can delete other threads with the selected ones, and they could not all be backed up first, so nothing was deleted.";
+
+/// After a Codex deletion: drops the backup of each rollout outside the selection that is
+/// still in place, and returns the IDs of those Codex removed, whose backup stays.
+fn settle_codex_rest(root: &Path, staging: &Path, rest: &[String]) -> Vec<String> {
+    let mut removed = Vec::new();
+    for relative in rest {
+        let still_there =
+            inside(root, relative).is_ok_and(|path| fs::symlink_metadata(path).is_ok());
+        if still_there {
+            let _ = fs::remove_file(staging.join(folder_name(Provider::Codex)).join(relative));
+        } else if let Some(id) = rollout_id(relative)
+            && !removed.contains(&id)
+        {
+            removed.push(id);
+        }
+    }
+    removed
+}
+
+/// The thread ID at the end of a rollout file name.
+fn rollout_id(relative: &str) -> Option<String> {
+    let name = Path::new(relative).file_name()?.to_str()?;
+    let stem = name
+        .strip_suffix(".jsonl.zst")
+        .or_else(|| name.strip_suffix(".jsonl"))?;
+    let id = stem.get(stem.len().checked_sub(36)?..)?;
+    is_uuid(id).then(|| id.to_owned())
 }
 
 fn has_files(dir: &Path) -> bool {
@@ -1349,14 +1654,17 @@ mod tests {
         .unwrap();
         fs::set_permissions(&agy, fs::Permissions::from_mode(0o755)).unwrap();
         let job = Job {
-            provider: Provider::Antigravity,
-            root: root.path().to_owned(),
-            entries: vec![entry(Provider::Antigravity, id, &paths)],
             tool: Ok(agy),
             app_data_dir: Some("antigravity".into()),
-            scanned_at: now_secs() + 10,
+            ..test_job(
+                Provider::Antigravity,
+                root.path(),
+                vec![entry(Provider::Antigravity, id, &paths)],
+                &[],
+            )
         };
-        let (done, failed) = delete_backed_up(&job, staging.path(), &mut |_, _, _| {}).unwrap();
+        let Outcome { done, failed, .. } =
+            delete_backed_up(&job, staging.path(), &mut |_, _, _| {}).unwrap();
         assert!(done.is_empty());
         assert_eq!(failed.len(), 1);
         let staged = staging.path().join("antigravity");
@@ -1366,5 +1674,310 @@ mod tests {
         // The log is still in place, so its copy is dropped.
         assert!(root.path().join(&paths[1]).exists());
         assert!(!staged.join(&paths[1]).exists());
+    }
+
+    fn test_job(provider: Provider, root: &Path, entries: Vec<Entry>, exclusions: &[&str]) -> Job {
+        Job {
+            provider,
+            root: root.to_owned(),
+            exclusions: exclusions.iter().map(PathBuf::from).collect(),
+            entries,
+            skipped: Vec::new(),
+            tool: Ok(PathBuf::from("/nonexistent/provider-tool")),
+            app_data_dir: Some("antigravity".into()),
+            scanned_at: now_secs() + 10,
+            codex_delete: |_, _, ids, _| {
+                panic!("no provider call expected, got {ids:?}");
+            },
+        }
+    }
+
+    fn write(path: &Path, data: &[u8]) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, data).unwrap();
+    }
+
+    /// Scans one source with the real scanner.
+    fn scan_source(provider: Provider, root: &Path, exclusions: &[&str]) -> Vec<Entry> {
+        let source = agenttrim_scanner::Source {
+            provider,
+            root: root.to_owned(),
+            exclusions: exclusions.iter().map(PathBuf::from).collect(),
+        };
+        agenttrim_scanner::scan(
+            &[source],
+            &std::sync::atomic::AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap()
+        .entries
+    }
+
+    /// S01: a folder that holds an excluded path is never moved, for every provider whose
+    /// cleanup moves folders. A sibling whose name only starts like the exclusion is not
+    /// protected.
+    #[test]
+    fn an_excluded_subfolder_is_never_moved() {
+        let protected = "11111111-2222-3333-4444-555555555555";
+        let sibling = "11111111-2222-3333-4444-666666666666";
+        for (provider, base) in [
+            (Provider::Claude, "projects/-work"),
+            (Provider::Antigravity, "brain"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap();
+            let staging = tempfile::tempdir().unwrap();
+            write(
+                &root.join(format!("{base}/{protected}/counted.txt")),
+                b"abc",
+            );
+            let keep = root.join(format!("{base}/{protected}/excluded/keep.txt"));
+            write(&keep, b"keep me");
+            // Starts like the exclusion but is another folder: counted, not excluded.
+            write(
+                &root.join(format!("{base}/{protected}/excluded-old/old.txt")),
+                b"old",
+            );
+            write(
+                &root.join(format!("{base}/{sibling}/excluded-old/old.txt")),
+                b"old",
+            );
+            let exclusions = [format!("{base}/{protected}/excluded")];
+            let exclusions: Vec<&str> = exclusions.iter().map(String::as_str).collect();
+
+            let entries = scan_source(provider, &root, &exclusions);
+            let find = |id: &str| {
+                entries
+                    .iter()
+                    .find(|entry| entry.conversation_id == id)
+                    .unwrap()
+                    .clone()
+            };
+            // The scanner counts only what is not excluded.
+            assert_eq!(find(protected).bytes, 6, "{provider:?}");
+            assert_eq!(find(sibling).bytes, 3, "{provider:?}");
+
+            // The plan takes the protected conversation out before anything runs.
+            let (allowed, skipped) =
+                split_protected(vec![find(protected), find(sibling)], &to_paths(&exclusions));
+            assert_eq!(allowed.len(), 1);
+            assert_eq!(skipped.len(), 1);
+            assert_eq!(skipped[0].0.conversation_id, protected);
+
+            // Execution checks again, even when handed the whole selection.
+            let job = test_job(
+                provider,
+                &root,
+                vec![find(protected), find(sibling)],
+                &exclusions,
+            );
+            let outcome = delete_backed_up(&job, staging.path(), &mut |_, _, _| {}).unwrap();
+            assert_eq!(fs::read(&keep).unwrap(), b"keep me", "{provider:?}");
+            assert!(
+                root.join(format!("{base}/{protected}/counted.txt"))
+                    .is_file()
+            );
+            assert_eq!(outcome.skipped.len(), 1);
+            assert_eq!(outcome.skipped[0].conversation_id, protected);
+            assert!(outcome.skipped[0].reason.contains("excluded"));
+            assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+            // The sibling went into the backup as usual.
+            assert_eq!(outcome.done.len(), 1);
+            assert!(!root.join(format!("{base}/{sibling}")).exists());
+            assert!(
+                staging
+                    .path()
+                    .join(folder_name(provider))
+                    .join(format!("{base}/{sibling}/excluded-old/old.txt"))
+                    .is_file()
+            );
+        }
+    }
+
+    fn to_paths(paths: &[&str]) -> Vec<PathBuf> {
+        paths.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn exclusions_compare_whole_components() {
+        let id = "11111111-2222-3333-4444-555555555555";
+        let claude = entry(Provider::Claude, id, &[format!("projects/-w/{id}")]);
+        let inside_folder = to_paths(&[&format!("projects/-w/{id}/excluded")]);
+        assert!(protected_path(&claude, &inside_folder).is_some());
+        let prefix_only = to_paths(&[&format!("projects/-w/{id}-old")]);
+        assert!(protected_path(&claude, &prefix_only).is_none());
+        let above = to_paths(&["projects/-w"]);
+        assert!(protected_path(&claude, &above).is_some());
+        assert!(protected_path(&claude, &[]).is_none());
+    }
+
+    #[test]
+    fn a_job_with_every_conversation_excluded_is_blocked() {
+        let id = "11111111-2222-3333-4444-555555555555";
+        let mut job = test_job(Provider::Claude, Path::new("/x"), Vec::new(), &[]);
+        job.skipped = vec![(entry(Provider::Claude, id, &[]), "excluded".into())];
+        assert!(blocker(&job).unwrap().contains("excluded path"));
+    }
+
+    // ---- Codex: other threads a deletion can take along (S08) -------------------------
+
+    const PARENT: &str = "019aa000-1111-7222-8333-000000000001";
+    const CHILD: &str = "019aa000-1111-7222-8333-000000000002";
+    const OTHER: &str = "019aa000-1111-7222-8333-000000000003";
+
+    thread_local! {
+        static CALLS: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn rollout_path(id: &str) -> String {
+        format!("sessions/2026/11/01/rollout-2026-11-01T10-00-00-{id}.jsonl")
+    }
+
+    /// A Codex that deletes each requested thread and, for the parent, its child thread.
+    fn fake_codex(
+        _: &Path,
+        home: &Path,
+        ids: &[&str],
+        _: &mut dyn FnMut(usize, usize, &str),
+    ) -> Vec<Result<(), String>> {
+        CALLS.with(|calls| {
+            calls
+                .borrow_mut()
+                .push(ids.iter().map(|id| (*id).to_owned()).collect())
+        });
+        ids.iter()
+            .map(|id| {
+                let _ = fs::remove_file(home.join(rollout_path(id)));
+                if *id == PARENT {
+                    let _ = fs::remove_file(home.join(rollout_path(CHILD)));
+                }
+                Ok(())
+            })
+            .collect()
+    }
+
+    fn codex_home() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for id in [PARENT, CHILD, OTHER] {
+            write(&root.join(rollout_path(id)), id.as_bytes());
+        }
+        (dir, root)
+    }
+
+    #[test]
+    fn threads_codex_removes_with_the_selection_stay_in_the_backup() {
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        let (_dir, root) = codex_home();
+        let staging = tempfile::tempdir().unwrap();
+        let mut job = test_job(
+            Provider::Codex,
+            &root,
+            vec![entry(Provider::Codex, PARENT, &[rollout_path(PARENT)])],
+            &[],
+        );
+        job.codex_delete = fake_codex;
+        let outcome = delete_backed_up(&job, staging.path(), &mut |_, _, _| {}).unwrap();
+        assert_eq!(outcome.done.len(), 1);
+        assert_eq!(outcome.also_removed, [CHILD]);
+        let staged = staging.path().join("codex");
+        // Both deleted rollouts can be put back; the untouched one is not duplicated.
+        assert_eq!(
+            fs::read(staged.join(rollout_path(PARENT))).unwrap(),
+            PARENT.as_bytes()
+        );
+        assert_eq!(
+            fs::read(staged.join(rollout_path(CHILD))).unwrap(),
+            CHILD.as_bytes()
+        );
+        assert!(!staged.join(rollout_path(OTHER)).exists());
+        assert!(root.join(rollout_path(OTHER)).is_file());
+    }
+
+    #[test]
+    fn codex_is_not_asked_when_another_thread_cannot_be_backed_up() {
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        let (_dir, root) = codex_home();
+        let staging = tempfile::tempdir().unwrap();
+        // A folder in the way makes the backup of one other rollout fail.
+        fs::create_dir_all(staging.path().join("codex").join(rollout_path(OTHER))).unwrap();
+        let mut job = test_job(
+            Provider::Codex,
+            &root,
+            vec![entry(Provider::Codex, PARENT, &[rollout_path(PARENT)])],
+            &[],
+        );
+        job.codex_delete = fake_codex;
+        let outcome = delete_backed_up(&job, staging.path(), &mut |_, _, _| {}).unwrap();
+        assert!(CALLS.with(|calls| calls.borrow().is_empty()));
+        assert!(outcome.done.is_empty());
+        assert_eq!(outcome.failed.len(), 1);
+        assert_eq!(outcome.failed[0].reason, CODEX_REST_FAILED);
+        for id in [PARENT, CHILD, OTHER] {
+            assert!(root.join(rollout_path(id)).is_file());
+        }
+        // Nothing staged for the refused run is left to clutter the Trash.
+        assert!(
+            !staging
+                .path()
+                .join("codex")
+                .join(rollout_path(PARENT))
+                .exists()
+        );
+        assert!(
+            !staging
+                .path()
+                .join("codex")
+                .join(rollout_path(CHILD))
+                .exists()
+        );
+    }
+
+    #[test]
+    fn a_thread_listed_twice_is_asked_for_and_counted_once() {
+        CALLS.with(|calls| calls.borrow_mut().clear());
+        let (_dir, root) = codex_home();
+        let archived = format!("archived_sessions/rollout-2026-11-01T10-00-00-{OTHER}.jsonl");
+        write(&root.join(&archived), b"archived");
+        let staging = tempfile::tempdir().unwrap();
+        let mut job = test_job(
+            Provider::Codex,
+            &root,
+            vec![
+                entry(Provider::Codex, OTHER, &[rollout_path(OTHER)]),
+                entry(Provider::Codex, OTHER, std::slice::from_ref(&archived)),
+            ],
+            &[],
+        );
+        job.codex_delete = |tool, home, ids, progress| {
+            let outcome = fake_codex(tool, home, ids, progress);
+            let _ = fs::remove_file(home.join(format!(
+                "archived_sessions/rollout-2026-11-01T10-00-00-{OTHER}.jsonl"
+            )));
+            outcome
+        };
+        let outcome = delete_backed_up(&job, staging.path(), &mut |_, _, _| {}).unwrap();
+        assert_eq!(
+            CALLS.with(|calls| calls.borrow().clone()),
+            [vec![OTHER.to_owned()]]
+        );
+        assert_eq!(outcome.done.len(), 2);
+        let ids: HashSet<&str> = outcome
+            .done
+            .iter()
+            .map(|entry| entry.conversation_id.as_str())
+            .collect();
+        assert_eq!(ids.len(), 1);
+        assert!(outcome.also_removed.is_empty());
+    }
+
+    #[test]
+    fn rollout_ids_are_read_from_file_names() {
+        assert_eq!(rollout_id(&rollout_path(CHILD)).as_deref(), Some(CHILD));
+        assert_eq!(
+            rollout_id(&format!("{}.zst", rollout_path(CHILD))).as_deref(),
+            Some(CHILD)
+        );
+        assert_eq!(rollout_id("sessions/notes.txt"), None);
     }
 }

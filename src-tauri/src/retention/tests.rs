@@ -495,3 +495,79 @@ fn the_last_day_is_protected_to_the_second() {
     // Only a conversation at least 24 hours old can go, however far above the cap.
     assert_eq!(ids(&select(&entries, &policy, &none(), NOW)), ["edge"]);
 }
+
+#[test]
+fn a_simulation_selects_what_the_review_would_and_says_why_the_rest_stays() {
+    let mut entries = project("/a", &[0, 2, 3, 40, 50, 60]);
+    entries.extend(project("/kept", &[90, 91, 92, 93]));
+    let mut undated = entry("undated", Some("/a"), 70, 10);
+    undated.modified_at = None;
+    entries.push(undated);
+    let mut excluded = entry("excluded", Some("/a"), 80, 10);
+    excluded.paths = vec!["sessions/old".into()];
+    entries.push(excluded);
+    let projects = BTreeMap::from([("/kept".to_owned(), ProjectRule::Keep)]);
+    let policy = Policy {
+        max_age_days: Some(30),
+        ..Policy::default()
+    };
+    let protect = Protect {
+        pinned: HashSet::from(["/a4".to_owned()]),
+        ..Protect::default()
+    };
+    let exclusions = [std::path::PathBuf::from("sessions/old")];
+    let simulation = simulate(&entries, &policy, &projects, &protect, &exclusions, NOW);
+    // The same rule, time and pins select the same conversations as a review, minus the
+    // excluded one, which a review also leaves out.
+    let reviewed = select_with(&entries, &policy, &projects, NOW, false, &protect);
+    assert_eq!(ids(&reviewed), ["excluded", "/a5", "/a3"]);
+    assert_eq!(simulation.selected, 2);
+    assert_eq!(simulation.selected_bytes, 20 * MIB);
+    assert_eq!(simulation.before, 120 * MIB);
+    assert_eq!(simulation.after, 100 * MIB);
+    assert_eq!(
+        simulation.kept,
+        BTreeMap::from([
+            (Stay::Pinned, 1),
+            (Stay::KeptProject, 4),
+            (Stay::Newest, 3),
+            (Stay::NoDate, 1),
+            (Stay::Excluded, 1),
+        ])
+    );
+    assert!(!simulation.over_cap);
+}
+
+#[test]
+fn a_simulation_can_keep_a_different_number_of_newest_and_reports_the_cap() {
+    let entries = project("/a", &[2, 3, 4, 40, 50]);
+    let cap = Policy {
+        max_mib: Some(10),
+        ..Policy::default()
+    };
+    let three = simulate(&entries, &cap, &none(), &Protect::default(), &[], NOW);
+    assert_eq!(three.selected, 2);
+    assert!(three.over_cap);
+    assert_eq!(three.kept[&Stay::Newest], 3);
+    let one = Protect {
+        keep_newest: 1,
+        ..Protect::default()
+    };
+    let one = simulate(&entries, &cap, &none(), &one, &[], NOW);
+    assert_eq!(one.selected, 4);
+    assert!(!one.over_cap);
+    assert_eq!(one.keep_newest, 1);
+    // The 24-hour grace is not a parameter.
+    let fresh = project("/b", &[0, 0, 0, 0]);
+    let none_kept = Protect {
+        keep_newest: 0,
+        ..Protect::default()
+    };
+    let all = Policy {
+        max_mib: Some(0),
+        ..Policy::default()
+    };
+    let grace = simulate(&fresh, &all, &none(), &none_kept, &[], NOW);
+    assert_eq!(grace.selected, 0);
+    assert_eq!(grace.kept[&Stay::Recent], 4);
+}

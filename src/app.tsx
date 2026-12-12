@@ -61,6 +61,7 @@ import { CoverageList } from "./components/CoverageList";
 import { CleanupHistory } from "./features/history/CleanupHistory";
 import { StorageTrends } from "./features/history/StorageTrends";
 import { Suggestions } from "./features/projects/Suggestions";
+import { CleanupSimulator } from "./features/settings/CleanupSimulator";
 import { SelectOption, Dropdown } from "./components/Dropdown";
 import { ProviderIcon } from "./components/ProviderIcon";
 import {
@@ -853,6 +854,26 @@ export function App() {
                     the last 24h. Deletions go to Trash.
                   </p>
                 </section>
+              )}
+
+              {desktop && settings.sources.some((source) => source.enabled) && (
+                <CleanupSimulator
+                  providers={settings.sources
+                    .filter((source) => source.enabled)
+                    .map((source) => source.provider)}
+                  scanId={
+                    snapshot && !demo && !snapshot.restored
+                      ? snapshot.scanId
+                      : null
+                  }
+                  policyOf={policyOf}
+                  scheduled={
+                    (settings.automation ?? defaults.automation).schedule !==
+                    "off"
+                  }
+                  onSave={savePolicy}
+                  onReview={(id) => setRuleDialog({ provider: id })}
+                />
               )}
             </div>
           ) : group && report ? (

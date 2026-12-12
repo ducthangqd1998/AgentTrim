@@ -42,11 +42,13 @@ use tauri::{AppHandle, Manager};
 
 mod policy;
 mod scheduler;
+mod simulate;
 #[cfg(test)]
 mod tests;
 
 pub use policy::*;
 pub use scheduler::*;
+pub use simulate::*;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

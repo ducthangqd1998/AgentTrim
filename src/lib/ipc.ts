@@ -19,6 +19,7 @@ import type {
   Provider,
   Recommendations,
   RetentionPlan,
+  Simulation,
   Schedule,
   Settings,
   Snapshot,
@@ -118,6 +119,19 @@ export const reviewRetention = (
   });
 export const runRetention = (planId: number) =>
   call<CleanupReport>("run_retention", { planId });
+/** Tries a draft rule on a snapshot; saves nothing and issues no plan. */
+export const simulateRetention = (
+  scanId: number,
+  provider: Provider,
+  policy: Policy,
+  keepNewest: number,
+) =>
+  call<Simulation>("simulate_retention", {
+    scanId,
+    provider,
+    policy,
+    keepNewest,
+  });
 export const saveAutomation = (
   schedule: Schedule,
   lowSpaceGib: number | null,

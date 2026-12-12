@@ -2242,3 +2242,41 @@
   margin: 8px 0 0;
   font-weight: 600;
 }
+
+/* Cleanup simulator */
+.simulator {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.simulator-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.simulator-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--secondary);
+}
+.simulator-field input {
+  width: 120px;
+}
+.simulator-field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.simulator-result p {
+  margin: 0 0 4px;
+}
+.simulator-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.warning-text {
+  color: var(--warning);
+}

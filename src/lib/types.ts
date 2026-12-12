@@ -219,6 +219,26 @@ export type CleanupRun = {
 };
 export const RUNS_PAGE = 25;
 
+/** Why a conversation a draft rule does not select stays. */
+export type Stay =
+  | "pinned"
+  | "keptProject"
+  | "newest"
+  | "recent"
+  | "noDate"
+  | "excluded"
+  | "withinLimits";
+/** A draft rule tried on the snapshot. Nothing was saved, reviewed or deleted. */
+export type Simulation = {
+  before: string;
+  after: string;
+  selected: number;
+  selectedBytes: string;
+  kept: Partial<Record<Stay, number>>;
+  overCap: boolean;
+  keepNewest: number;
+};
+
 export type SuggestionKind =
   "old" | "archived" | "largest" | "unmatched" | "growing";
 /** Why a suggested conversation is view only. */

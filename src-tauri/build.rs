@@ -12,6 +12,7 @@ fn main() {
         "plan_retention",
         "review_retention",
         "run_retention",
+        "simulate_retention",
         "save_retention",
         "save_project_rule",
         "save_automation",

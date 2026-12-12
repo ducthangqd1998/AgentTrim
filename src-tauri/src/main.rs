@@ -14,7 +14,9 @@ use history::{
     clear_storage_history, get_storage_history, list_cleanup_runs, reveal_cleanup_backup,
 };
 use recommendations::get_recommendations;
-use retention::{plan_retention, review_retention, run_auto_cleanup, run_retention};
+use retention::{
+    plan_retention, review_retention, run_auto_cleanup, run_retention, simulate_retention,
+};
 use scan::{cancel_scan, get_snapshot, list_entries, start_scan};
 use settings::{
     get_settings, pick_source, save_automation, save_pin, save_project_rule, save_retention,
@@ -65,6 +67,7 @@ fn main() -> tauri::Result<()> {
             plan_retention,
             review_retention,
             run_retention,
+            simulate_retention,
             save_retention,
             save_project_rule,
             save_automation,

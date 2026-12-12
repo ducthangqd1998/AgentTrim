@@ -17,6 +17,7 @@
     "allow-plan-retention",
     "allow-review-retention",
     "allow-run-retention",
+    "allow-simulate-retention",
     "allow-save-retention",
     "allow-save-project-rule",
     "allow-save-automation",

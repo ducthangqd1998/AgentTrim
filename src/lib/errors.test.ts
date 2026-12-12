@@ -7,7 +7,11 @@ describe("IPC errors", () => {
     for (const sample of samples) {
       const error = toIpcError(sample);
       expect(error).toBeInstanceOf(IpcError);
-      expect({ code: error.code, message: error.message, retryable: error.retryable }).toEqual(sample);
+      expect({
+        code: error.code,
+        message: error.message,
+        retryable: error.retryable,
+      }).toEqual(sample);
       expect(String(error)).toBe(sample.message);
     }
   });
@@ -21,7 +25,11 @@ describe("IPC errors", () => {
   });
 
   it("keeps unknown codes and plain strings usable", () => {
-    const future = toIpcError({ code: "diskOnFire", message: "Something new.", retryable: true });
+    const future = toIpcError({
+      code: "diskOnFire",
+      message: "Something new.",
+      retryable: true,
+    });
     expect(future.code).toBe("unknown");
     expect(future.retryable).toBe(true);
     const plain = toIpcError("Settings are unavailable.");

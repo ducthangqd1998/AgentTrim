@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { compareGroups, formatDate, formatSize, groupLabels, shortPath } from "./format";
+import {
+  compareGroups,
+  formatDate,
+  formatSize,
+  groupLabels,
+  shortPath,
+} from "./format";
 import type { Group } from "./types";
 
-const group = (project: string | null, bytes = "1", provider: Group["provider"] = "codex"): Group => ({
+const group = (
+  project: string | null,
+  bytes = "1",
+  provider: Group["provider"] = "codex",
+): Group => ({
   provider,
   project,
   bytes,
@@ -12,7 +22,9 @@ const group = (project: string | null, bytes = "1", provider: Group["provider"] 
 
 describe("format", () => {
   it("formats byte counts beyond JavaScript's safe integers exactly", () => {
-    expect(BigInt("18446744073709551615") > BigInt(Number.MAX_SAFE_INTEGER)).toBe(true);
+    expect(
+      BigInt("18446744073709551615") > BigInt(Number.MAX_SAFE_INTEGER),
+    ).toBe(true);
     expect(formatSize("18446744073709551615")).toBe("16 EiB");
     expect(formatSize("9007199254740993")).toBe("8 PiB");
     expect(formatSize("0")).toBe("0 B");
@@ -25,7 +37,12 @@ describe("format", () => {
   });
 
   it("tells apart projects that share a folder name", () => {
-    const groups = [group("/a/app"), group("/b/app"), group("/c/solo"), group(null, "1", "claude")];
+    const groups = [
+      group("/a/app"),
+      group("/b/app"),
+      group("/c/solo"),
+      group(null, "1", "claude"),
+    ];
     const label = groupLabels(groups);
     expect(label(groups[0])).toBe("a/app");
     expect(label(groups[1])).toBe("b/app");

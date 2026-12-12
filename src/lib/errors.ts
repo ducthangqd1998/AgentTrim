@@ -3,11 +3,7 @@
 // `IpcError`; the UI decides what to do from `code`, never from the message text.
 
 export type ErrorCode =
-  | "planExpired"
-  | "sourceChanged"
-  | "providerBusy"
-  | "backupFailed"
-  | "unknown";
+  "planExpired" | "sourceChanged" | "providerBusy" | "backupFailed" | "unknown";
 
 const codes: readonly ErrorCode[] = [
   "planExpired",
@@ -33,10 +29,13 @@ export class IpcError extends Error {
 /** Any rejection from `invoke` as an `IpcError`. A code this build does not know is `unknown`. */
 export function toIpcError(failure: unknown): IpcError {
   if (failure instanceof IpcError) return failure;
-  if (typeof failure === "string") return new IpcError("unknown", failure, false);
+  if (typeof failure === "string")
+    return new IpcError("unknown", failure, false);
   if (failure && typeof failure === "object" && "message" in failure) {
     const { code, message, retryable } = failure as Record<string, unknown>;
-    const known = codes.includes(code as ErrorCode) ? (code as ErrorCode) : "unknown";
+    const known = codes.includes(code as ErrorCode)
+      ? (code as ErrorCode)
+      : "unknown";
     return new IpcError(known, String(message), retryable === true);
   }
   return new IpcError("unknown", String(failure), false);

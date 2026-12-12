@@ -59,3 +59,29 @@ The fixture is generated in memory (`scan::tests::synthetic`): half the entries 
 Extra memory per call is one pointer per matching entry (about 400 KB for 50,000 rows) plus the 100 cloned rows of the page. `scan::tests::pages_are_stable_complete_and_bounded` checks that pages hold at most 100 rows, never repeat or skip an entry, keep their order across calls, and that an offset past the end returns an empty last page.
 
 **Decision (P04).** Keep the current approach. The scanner stops at 100,000 entries per source, and the worst case above stays near 12 ms, below what a user notices when opening a project. An immutable `Arc` snapshot or per-group index would add invalidation on every snapshot change for no visible gain. Revisit if a profile on slower hardware shows pages above 50 ms.
+
+## Restore experiment (C03)
+
+There is no Restore button. This experiment checks whether a cleanup could be undone from its backup, starting with Claude Code. It runs on fake data in temporary folders: `cargo test --manifest-path src-tauri/Cargo.toml restore_experiment` (`src-tauri/src/cleanup/restore_experiment.rs`).
+
+**Procedure under test.** Copy every file of the backup's `claude/` folder back to the same relative path under the source root, only if the root still has a `projects` folder, every path the cleanup removed is in the backup, and no target exists. On a failure part-way, remove the files and empty folders written so far. The backup is never changed.
+
+**Repeatable steps.** Build a Claude Code root with one session (transcript, a subagent transcript, a tool result and file history) plus another session and project memory. Record a manifest of every file (relative path, size, content hash). Scan it with the real scanner, run the real Claude Code cleanup steps on the session into a staging folder, restore, and compare.
+
+| Check | Result |
+| --- | --- |
+| Manifest after restore equals the manifest before cleanup (transcript, subagent, tool result, file history) | Pass |
+| The other session and memory are untouched by cleanup and restore | Pass |
+| AgentTrim's scanner reads the restored session with the same ID, project, size and paths | Pass |
+| A target that exists again (for example a newer transcript with the same ID) is never overwritten; nothing is restored | Pass |
+| A backup missing one of the removed paths restores nothing | Pass |
+| A root without `projects` (changed or wrong root) restores nothing | Pass |
+| A write failure part-way removes the files and folders written; the backup is unchanged | Pass (Unix; uses folder permissions) |
+
+| OS / provider | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| macOS 26 (Apple silicon) | Files: verified by the tests above. Claude Code itself resuming the restored session: not verified. | Not verified. Codex also removes its thread index entry; putting rollouts back may not make the thread list again (see S07). | Not verified. `agy conversations clean` may remove more than the files backed up. |
+| Windows | Not run | Not run | Not run |
+| Linux | Not run | Not run | Not run |
+
+Until a combination is verified end to end, including the provider opening the restored conversation, the app only says where the backup is (History > Cleanup history).

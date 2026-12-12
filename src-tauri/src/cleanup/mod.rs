@@ -39,6 +39,8 @@ mod backup;
 mod claude;
 mod codex;
 #[cfg(test)]
+mod restore_experiment;
+#[cfg(test)]
 mod tests;
 mod validation;
 

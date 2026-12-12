@@ -2156,7 +2156,7 @@ function ExcludedNote({ count, bytes }: { count: number; bytes: string }) {
   );
 }
 
-function CleanupDialog({
+export function CleanupDialog({
   selection,
   label,
   onClose,
@@ -2738,7 +2738,7 @@ function AutomationRow({
   );
 }
 
-function RetentionDialog({
+export function RetentionDialog({
   provider,
   project,
   scanId,

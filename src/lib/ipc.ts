@@ -66,8 +66,15 @@ export const listEntries = (
 
 export const planCleanup = (selection: CleanupSelection) =>
   call<CleanupPlan>("plan_cleanup", { selection });
-export const runCleanup = (planId: number) =>
-  call<CleanupReport>("run_cleanup", { planId });
+/** Confirms a reviewed plan. `confirmPinned` is the separate consent for pinned items. */
+export const runCleanup = (planId: number, confirmPinned = false) =>
+  call<CleanupReport>("run_cleanup", { planId, confirmPinned });
+export const savePin = (
+  scanId: number,
+  provider: Provider,
+  conversationId: string,
+  pinned: boolean,
+) => call<Settings>("save_pin", { scanId, provider, conversationId, pinned });
 
 export function startScan(onMessage: (message: Progress) => void) {
   const onProgress = new Channel<Progress>();

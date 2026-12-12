@@ -17,7 +17,8 @@ use recommendations::get_recommendations;
 use retention::{plan_retention, review_retention, run_auto_cleanup, run_retention};
 use scan::{cancel_scan, get_snapshot, list_entries, start_scan};
 use settings::{
-    get_settings, pick_source, save_automation, save_project_rule, save_retention, save_settings,
+    get_settings, pick_source, save_automation, save_pin, save_project_rule, save_retention,
+    save_settings,
 };
 use tauri::Manager;
 
@@ -67,6 +68,7 @@ fn main() -> tauri::Result<()> {
             save_retention,
             save_project_rule,
             save_automation,
+            save_pin,
             run_auto_cleanup,
             get_storage_history,
             clear_storage_history,

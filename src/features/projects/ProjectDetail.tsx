@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { ChevronRight, Trash2 } from "lucide-preact";
+import { ChevronRight, Pin, PinOff, Trash2 } from "lucide-preact";
 import {
   desktop,
   formatDate,
@@ -44,6 +44,8 @@ export function ProjectDetail({
   inheritedPolicy,
   onRuleChange,
   onReviewRule,
+  pinned = new Set<string>(),
+  onPin,
 }: {
   group: Group;
   label: string;
@@ -61,6 +63,10 @@ export function ProjectDetail({
   onRuleChange?: (rule: ProjectRule | null) => Promise<void>;
   /** Opens the provider's rule review dialog so the user can apply the rule now. */
   onReviewRule?: () => void;
+  /** Conversation IDs pinned in this provider's current source. */
+  pinned?: Set<string>;
+  /** Pins or unpins a conversation; absent when pins cannot be saved. */
+  onPin?: (conversationId: string, pinned: boolean) => Promise<void>;
 }) {
   const [sort, setSort] = useState<Sort>("size");
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -70,6 +76,27 @@ export function ProjectDetail({
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState("");
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  /** Conversations whose pin is being saved. */
+  const [pinning, setPinning] = useState<Set<string>>(new Set());
+  const [pinnedOnly, setPinnedOnly] = useState(false);
+
+  async function togglePin(id: string, next: boolean) {
+    if (!onPin || pinning.has(id)) return;
+    setPinning((old) => new Set(old).add(id));
+    setError("");
+    try {
+      await onPin(id, next);
+    } catch (failure) {
+      // The saved pins are unchanged; only the error is shown.
+      setError(String(failure));
+    } finally {
+      setPinning((old) => {
+        const rest = new Set(old);
+        rest.delete(id);
+        return rest;
+      });
+    }
+  }
   const groupBytes = BigInt(group.bytes);
   // A project rule follows the path, so it also covers this project under other providers.
   const elsewhere = report.groups
@@ -188,6 +215,16 @@ export function ProjectDetail({
                 )}
             </span>
           )}
+          {(onPin || pinned.size > 0) && (
+            <label class="pin-filter">
+              <input
+                type="checkbox"
+                checked={pinnedOnly}
+                onChange={(event) => setPinnedOnly(event.currentTarget.checked)}
+              />
+              <span>Pinned only</span>
+            </label>
+          )}
           <Dropdown
             label="Sort conversations"
             value={sort}
@@ -287,133 +324,171 @@ export function ProjectDetail({
               Size <SortMark active={sort === "size"} />
             </span>
           </div>
+          {pinnedOnly &&
+            !page.entries.some((entry) => pinned.has(entry.conversationId)) && (
+              <p class="empty-list">No pinned conversations on this page.</p>
+            )}
           <ul class="entries">
-            {page.entries.map((entry) => {
-              const pct =
-                groupBytes === 0n
-                  ? 0
-                  : Number((BigInt(entry.bytes) * 100_000n) / groupBytes) /
-                    1000;
-              return (
-                <li key={`${entry.conversationId}:${entry.paths[0]}`}>
-                  <details class="entry-details">
-                    <summary class="entry-row">
-                      <span class="entry-id-cell">
-                        {canClean && (
-                          <input
-                            type="checkbox"
-                            class="entry-check"
-                            aria-label={`Select conversation ${entry.conversationId}`}
-                            checked={selected.has(entry.conversationId)}
-                            onClick={(event) => event.stopPropagation()}
-                            onChange={(event) => {
-                              const on = event.currentTarget.checked;
-                              setSelected((old) => {
-                                const next = new Set(old);
-                                on
-                                  ? next.add(entry.conversationId)
-                                  : next.delete(entry.conversationId);
-                                return next;
-                              });
-                            }}
+            {page.entries
+              .filter(
+                (entry) => !pinnedOnly || pinned.has(entry.conversationId),
+              )
+              .map((entry) => {
+                const isPinned = pinned.has(entry.conversationId);
+                const pct =
+                  groupBytes === 0n
+                    ? 0
+                    : Number((BigInt(entry.bytes) * 100_000n) / groupBytes) /
+                      1000;
+                return (
+                  <li key={`${entry.conversationId}:${entry.paths[0]}`}>
+                    <details class="entry-details">
+                      <summary class="entry-row">
+                        <span class="entry-id-cell">
+                          {canClean && (
+                            <input
+                              type="checkbox"
+                              class="entry-check"
+                              aria-label={`Select conversation ${entry.conversationId}`}
+                              checked={selected.has(entry.conversationId)}
+                              onClick={(event) => event.stopPropagation()}
+                              onChange={(event) => {
+                                const on = event.currentTarget.checked;
+                                setSelected((old) => {
+                                  const next = new Set(old);
+                                  on
+                                    ? next.add(entry.conversationId)
+                                    : next.delete(entry.conversationId);
+                                  return next;
+                                });
+                              }}
+                            />
+                          )}
+                          <ChevronRight
+                            size={14}
+                            class="entry-chevron"
+                            aria-hidden="true"
                           />
-                        )}
-                        <ChevronRight
-                          size={14}
-                          class="entry-chevron"
-                          aria-hidden="true"
-                        />
-                        <code class="entry-id" title={entry.conversationId}>
-                          {entry.conversationId.slice(0, 8)}
-                        </code>
-                        {entry.archived && (
-                          <span class="entry-tag">Archived</span>
-                        )}
-                        {entry.mapping === "compressed" && (
-                          <span class="entry-tag">Compressed</span>
-                        )}
-                      </span>
-                      <span
-                        class="entry-location-cell"
-                        title={entry.paths.join("\n")}
-                      >
-                        <span class="entry-location">
-                          <bdi>{entry.paths[0]}</bdi>
+                          <code class="entry-id" title={entry.conversationId}>
+                            {entry.conversationId.slice(0, 8)}
+                          </code>
+                          {isPinned && <span class="entry-tag">Pinned</span>}
+                          {entry.archived && (
+                            <span class="entry-tag">Archived</span>
+                          )}
+                          {entry.mapping === "compressed" && (
+                            <span class="entry-tag">Compressed</span>
+                          )}
                         </span>
-                        {entry.paths.length > 1 && (
-                          <span class="entry-more">
-                            +{entry.paths.length - 1}
+                        <span
+                          class="entry-location-cell"
+                          title={entry.paths.join("\n")}
+                        >
+                          <span class="entry-location">
+                            <bdi>{entry.paths[0]}</bdi>
                           </span>
-                        )}
-                      </span>
-                      <span class="entry-date num">
-                        {formatDate(entry.modifiedAt)}
-                      </span>
-                      <span class="entry-share">
-                        <span class="mini-track" aria-hidden="true">
-                          <span
-                            class={`mini-fill provider-bg-${group.provider}`}
-                            style={{
-                              width: `${Math.max(pct, pct > 0 ? 4 : 0)}%`,
-                            }}
-                          />
+                          {entry.paths.length > 1 && (
+                            <span class="entry-more">
+                              +{entry.paths.length - 1}
+                            </span>
+                          )}
                         </span>
-                        <span class="share-pct num">{percent(pct)}</span>
-                      </span>
-                      <strong class="entry-size num">
-                        {formatSize(entry.bytes)}
-                      </strong>
-                    </summary>
-                    <dl class="entry-paths">
-                      <div class="entry-path-row">
-                        <dt>Conversation ID</dt>
-                        <dd>
-                          <code>{entry.conversationId}</code>
-                          <CopyButton
-                            value={entry.conversationId}
-                            label="conversation ID"
-                            copied={copiedPath === entry.conversationId}
-                            onCopy={copyPath}
-                          />
-                        </dd>
-                      </div>
-                      {entry.paths.map((path, index) => (
-                        <div class="entry-path-row" key={path}>
-                          <dt>
-                            {index === 0
-                              ? entry.paths.length > 1
-                                ? "Storage paths"
-                                : "Storage path"
-                              : ""}
-                          </dt>
+                        <span class="entry-date num">
+                          {formatDate(entry.modifiedAt)}
+                        </span>
+                        <span class="entry-share">
+                          <span class="mini-track" aria-hidden="true">
+                            <span
+                              class={`mini-fill provider-bg-${group.provider}`}
+                              style={{
+                                width: `${Math.max(pct, pct > 0 ? 4 : 0)}%`,
+                              }}
+                            />
+                          </span>
+                          <span class="share-pct num">{percent(pct)}</span>
+                        </span>
+                        <strong class="entry-size num">
+                          {formatSize(entry.bytes)}
+                        </strong>
+                      </summary>
+                      {onPin && (
+                        <div class="entry-actions">
+                          <button
+                            type="button"
+                            class="pill-btn"
+                            aria-pressed={isPinned}
+                            disabled={pinning.has(entry.conversationId)}
+                            aria-label={`${isPinned ? "Unpin" : "Pin"} conversation ${entry.conversationId}`}
+                            onClick={() =>
+                              void togglePin(entry.conversationId, !isPinned)
+                            }
+                          >
+                            {isPinned ? (
+                              <PinOff size={12} aria-hidden="true" />
+                            ) : (
+                              <Pin size={12} aria-hidden="true" />
+                            )}
+                            {pinning.has(entry.conversationId)
+                              ? "Saving…"
+                              : isPinned
+                                ? "Unpin"
+                                : "Pin"}
+                          </button>
+                          <span class="muted-caption">
+                            Pinned conversations are never removed by rules.
+                          </span>
+                        </div>
+                      )}
+                      <dl class="entry-paths">
+                        <div class="entry-path-row">
+                          <dt>Conversation ID</dt>
                           <dd>
-                            <code>{path}</code>
+                            <code>{entry.conversationId}</code>
                             <CopyButton
-                              value={path}
-                              label={`path ${path}`}
-                              copied={copiedPath === path}
+                              value={entry.conversationId}
+                              label="conversation ID"
+                              copied={copiedPath === entry.conversationId}
                               onCopy={copyPath}
                             />
                           </dd>
                         </div>
-                      ))}
-                      {entry.mapping !== "recorded" && (
-                        <div class="entry-path-row">
-                          <dt>Project</dt>
-                          <dd class="entry-note">
-                            {entry.mapping === "compressed"
-                              ? "Not read: the rollout is compressed."
-                              : entry.mapping === "providerUnverified"
-                                ? "Not recorded by this provider."
-                                : "Project metadata is unavailable."}
-                          </dd>
-                        </div>
-                      )}
-                    </dl>
-                  </details>
-                </li>
-              );
-            })}
+                        {entry.paths.map((path, index) => (
+                          <div class="entry-path-row" key={path}>
+                            <dt>
+                              {index === 0
+                                ? entry.paths.length > 1
+                                  ? "Storage paths"
+                                  : "Storage path"
+                                : ""}
+                            </dt>
+                            <dd>
+                              <code>{path}</code>
+                              <CopyButton
+                                value={path}
+                                label={`path ${path}`}
+                                copied={copiedPath === path}
+                                onCopy={copyPath}
+                              />
+                            </dd>
+                          </div>
+                        ))}
+                        {entry.mapping !== "recorded" && (
+                          <div class="entry-path-row">
+                            <dt>Project</dt>
+                            <dd class="entry-note">
+                              {entry.mapping === "compressed"
+                                ? "Not read: the rollout is compressed."
+                                : entry.mapping === "providerUnverified"
+                                  ? "Not recorded by this provider."
+                                  : "Project metadata is unavailable."}
+                            </dd>
+                          </div>
+                        )}
+                      </dl>
+                    </details>
+                  </li>
+                );
+              })}
           </ul>
           {(offset > 0 || page.nextOffset !== null) && (
             <div class="pagination">

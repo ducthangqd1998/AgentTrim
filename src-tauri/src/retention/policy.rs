@@ -88,6 +88,7 @@ pub struct Selected {
 
 /// Selects the entries `policy` and the `projects` exceptions would delete at time `now`
 /// (seconds since the epoch).
+#[cfg(test)]
 pub fn select(
     entries: &[Entry],
     policy: &Policy,
@@ -100,12 +101,50 @@ pub fn select(
 /// Like `select`. With `protect_unassigned`, conversations without a project are never
 /// selected: one of them may belong to a project the user keeps. They still count toward
 /// the size cap, so the cap never deletes more because of them.
+#[cfg(test)]
 pub fn select_guarded(
     entries: &[Entry],
     policy: &Policy,
     projects: &BTreeMap<String, ProjectRule>,
     now: i64,
     protect_unassigned: bool,
+) -> Selected {
+    select_with(
+        entries,
+        policy,
+        projects,
+        now,
+        protect_unassigned,
+        &Protect::default(),
+    )
+}
+
+/// What else keeps conversations out of a rule's selection.
+#[derive(Clone, Debug)]
+pub struct Protect {
+    /// Pinned conversation IDs. They are never selected but count toward the size cap.
+    pub pinned: HashSet<String>,
+    /// How many of each project's newest conversations are always kept.
+    pub keep_newest: usize,
+}
+
+impl Default for Protect {
+    fn default() -> Self {
+        Self {
+            pinned: HashSet::new(),
+            keep_newest: KEEP_NEWEST,
+        }
+    }
+}
+
+/// Like `select_guarded`, with pins and a custom number of newest conversations to keep.
+pub fn select_with(
+    entries: &[Entry],
+    policy: &Policy,
+    projects: &BTreeMap<String, ProjectRule>,
+    now: i64,
+    protect_unassigned: bool,
+    protect: &Protect,
 ) -> Selected {
     if !policy.is_active() && !deletes_by_itself(projects) {
         return Selected::default();
@@ -138,7 +177,8 @@ pub fn select_guarded(
         });
         eligible.extend(
             list.into_iter()
-                .skip(KEEP_NEWEST)
+                .skip(protect.keep_newest)
+                .filter(|entry| !protect.pinned.contains(&entry.conversation_id))
                 .filter(|entry| entry.modified_at.is_some_and(|time| time <= recent))
                 .map(|entry| (entry, max_age)),
         );

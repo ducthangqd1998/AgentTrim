@@ -953,6 +953,7 @@ mod tests {
             failed: vec![failure("codex said: secret transcript line")],
             skipped: vec![failure("excluded"), failure("excluded")],
             also_removed: Vec::new(),
+            restored: Vec::new(),
             backup: None,
         };
         history
@@ -1010,6 +1011,7 @@ mod tests {
             failed: Vec::new(),
             skipped: Vec::new(),
             also_removed: Vec::new(),
+            restored: Vec::new(),
             backup: Some(Backup::Folder {
                 path: "/data/AgentTrim backup 1".into(),
             }),

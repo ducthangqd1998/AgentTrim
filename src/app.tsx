@@ -39,6 +39,8 @@ import {
   runAutoCleanup,
   sample,
   saveAutomation,
+  savePin,
+  pinnedIds,
   saveProjectRule,
   saveRetention,
   saveSettings,
@@ -875,6 +877,15 @@ export function App() {
                   : (projectRules[group.project] ?? null)
               }
               inheritedPolicy={policyOf(group.provider)}
+              pinned={pinnedIds(settings, group.provider)}
+              onPin={
+                desktop && !demo
+                  ? async (id, next) =>
+                      setSettings(
+                        await savePin(report.scanId, group.provider, id, next),
+                      )
+                  : undefined
+              }
               onRuleChange={
                 desktop && !demo && group.project !== null
                   ? (rule) => saveRule(group.project as string, rule)

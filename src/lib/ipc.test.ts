@@ -62,7 +62,7 @@ describe("ipc", () => {
           },
         },
       },
-      { command: "run_cleanup", args: { planId: 5 } },
+      { command: "run_cleanup", args: { planId: 5, confirmPinned: false } },
       {
         command: "plan_retention",
         args: { scanId: 3, provider: "claude", project: null },

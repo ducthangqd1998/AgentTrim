@@ -80,6 +80,73 @@ fn kept_recent_and_undated_entries_are_never_selected() {
 }
 
 #[test]
+fn pinned_conversations_are_never_selected_but_count_toward_the_cap() {
+    let entries = project("/a", &[1, 2, 3, 100, 200, 300]);
+    let age = Policy {
+        max_age_days: Some(30),
+        ..Policy::default()
+    };
+    let pin = |ids: &[&str]| Protect {
+        pinned: ids.iter().map(|id| (*id).to_owned()).collect(),
+        ..Protect::default()
+    };
+    let rule = |policy: &Policy, protect: &Protect| {
+        ids(&select_with(&entries, policy, &none(), NOW, false, protect))
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rule(&age, &pin(&["/a5"])), ["/a4", "/a3"]);
+    // 60 MiB with a 30 MiB cap: the pinned oldest stays, so the next ones go instead,
+    // and its size still counts, so the cap cannot be reached.
+    let cap = Policy {
+        max_mib: Some(30),
+        ..Policy::default()
+    };
+    let capped = select_with(&entries, &cap, &none(), NOW, false, &pin(&["/a5"]));
+    assert_eq!(ids(&capped), ["/a4", "/a3"]);
+    assert!(capped.over_cap);
+    // Unpinned, the oldest goes first as usual.
+    assert_eq!(rule(&cap, &Protect::default()), ["/a5", "/a4", "/a3"]);
+    // Fewer newest kept is a parameter; the 24-hour grace stays.
+    let keep_one = Protect {
+        keep_newest: 1,
+        ..Protect::default()
+    };
+    let everything = Policy {
+        max_age_days: Some(1),
+        ..Policy::default()
+    };
+    assert_eq!(
+        rule(&everything, &keep_one),
+        ["/a5", "/a4", "/a3", "/a2", "/a1"]
+    );
+}
+
+#[test]
+fn a_schedule_leaves_pinned_conversations_alone() {
+    let entries = project("/a", &[1, 2, 3, 100, 200]);
+    let inventory = Inventory {
+        entries,
+        sources: vec![agenttrim_scanner::Coverage {
+            provider: Provider::Codex,
+            recognized: true,
+            issues: BTreeMap::new(),
+        }],
+    };
+    let rules = vec![(
+        Provider::Codex,
+        Policy {
+            max_age_days: Some(30),
+            ..Policy::default()
+        },
+    )];
+    let pins = BTreeMap::from([(Provider::Codex, HashSet::from(["/a4".to_owned()]))]);
+    let (chosen, _) = automatic_selection(&inventory, &rules, &none(), &pins, NOW);
+    assert_eq!(ids(&chosen[0].1), ["/a3"]);
+}
+
+#[test]
 fn size_cap_removes_the_oldest_first_and_reports_what_it_cannot_reach() {
     let entries = project("/a", &[1, 2, 3, 10, 20, 30]);
     let policy = Policy {
@@ -323,8 +390,13 @@ fn ruled() -> Vec<(Provider, Policy)> {
 
 #[test]
 fn only_completely_scanned_providers_are_cleaned_automatically() {
-    let (chosen, skipped) =
-        automatic_selection(&inventory(&["entryLimit"], &[]), &ruled(), &none(), NOW);
+    let (chosen, skipped) = automatic_selection(
+        &inventory(&["entryLimit"], &[]),
+        &ruled(),
+        &none(),
+        &BTreeMap::new(),
+        NOW,
+    );
     assert_eq!(chosen.len(), 1);
     assert_eq!(chosen[0].0, Provider::Codex);
     assert_eq!(chosen[0].1.entries.len(), 2);
@@ -340,6 +412,7 @@ fn only_completely_scanned_providers_are_cleaned_automatically() {
         &inventory(&["depthLimit"], &["ioError"]),
         &ruled(),
         &none(),
+        &BTreeMap::new(),
         NOW,
     );
     assert_eq!(skipped.len(), 2);
@@ -351,24 +424,30 @@ fn informational_codes_do_not_stop_a_run_and_unknown_ones_do() {
         &inventory(&["skippedSensitiveName", "skippedLinkOrMount"], &[]),
         &ruled(),
         &none(),
+        &BTreeMap::new(),
         NOW,
     );
     assert_eq!(chosen.len(), 2);
     assert!(skipped.is_empty());
 
-    let (chosen, skipped) =
-        automatic_selection(&inventory(&["someNewCode"], &[]), &ruled(), &none(), NOW);
+    let (chosen, skipped) = automatic_selection(
+        &inventory(&["someNewCode"], &[]),
+        &ruled(),
+        &none(),
+        &BTreeMap::new(),
+        NOW,
+    );
     assert_eq!(chosen.len(), 1);
     assert_eq!(skipped[0].provider, Provider::Claude);
 
     let mut unrecognized = inventory(&[], &[]);
     unrecognized.sources[1].recognized = false;
-    let (_, skipped) = automatic_selection(&unrecognized, &ruled(), &none(), NOW);
+    let (_, skipped) = automatic_selection(&unrecognized, &ruled(), &none(), &BTreeMap::new(), NOW);
     assert_eq!(skipped.len(), 1);
     // A provider missing from the scan altogether is skipped too.
     let mut missing = inventory(&[], &[]);
     missing.sources.pop();
-    let (_, skipped) = automatic_selection(&missing, &ruled(), &none(), NOW);
+    let (_, skipped) = automatic_selection(&missing, &ruled(), &none(), &BTreeMap::new(), NOW);
     assert_eq!(skipped.len(), 1);
 }
 
@@ -382,12 +461,12 @@ fn unassigned_conversations_are_protected_when_a_project_is_kept() {
     }
     let rules = vec![(Provider::Claude, thirty_days())];
     // Without a kept project the unassigned group follows the rule like any other.
-    let (chosen, _) = automatic_selection(&inventory, &rules, &none(), NOW);
+    let (chosen, _) = automatic_selection(&inventory, &rules, &none(), &BTreeMap::new(), NOW);
     assert_eq!(chosen[0].1.entries.len(), 4);
     assert_eq!(chosen[0].2, 0);
 
     let keep = BTreeMap::from([("/kept".to_owned(), ProjectRule::Keep)]);
-    let (chosen, skipped) = automatic_selection(&inventory, &rules, &keep, NOW);
+    let (chosen, skipped) = automatic_selection(&inventory, &rules, &keep, &BTreeMap::new(), NOW);
     assert!(skipped.is_empty());
     let selected = &chosen[0].1.entries;
     assert_eq!(selected.len(), 2);
@@ -396,7 +475,7 @@ fn unassigned_conversations_are_protected_when_a_project_is_kept() {
 
     // An always-kept project is never cleaned automatically.
     let keep_p = BTreeMap::from([("/p".to_owned(), ProjectRule::Keep)]);
-    let (chosen, _) = automatic_selection(&inventory, &rules, &keep_p, NOW);
+    let (chosen, _) = automatic_selection(&inventory, &rules, &keep_p, &BTreeMap::new(), NOW);
     assert!(chosen[0].1.entries.is_empty());
 }
 

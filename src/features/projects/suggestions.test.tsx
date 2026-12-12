@@ -54,6 +54,7 @@ const plan = (patch: Partial<CleanupPlan> = {}): CleanupPlan => ({
   bytes: "3072",
   excluded: 0,
   excludedBytes: "0",
+  pinned: 0,
   tool: "codex",
   blocker: null,
   ...patch,
@@ -114,6 +115,7 @@ it("confirms only the reviewed plan and reports back", async () => {
     failed: [],
     skipped: [],
     alsoRemoved: [],
+    restored: [],
     backup: null,
   });
   const { cleaned } = show();
@@ -122,7 +124,10 @@ it("confirms only the reviewed plan and reports back", async () => {
   await waitFor(() => expect(remove).toHaveProperty("disabled", false));
   fireEvent.click(remove);
   await waitFor(() => expect(cleaned).toHaveBeenCalled());
-  expect(tauri.callsTo("run_cleanup")[0].args).toEqual({ planId: 9 });
+  expect(tauri.callsTo("run_cleanup")[0].args).toEqual({
+    planId: 9,
+    confirmPinned: false,
+  });
 });
 
 it("keeps Delete off when the suggestion no longer qualifies or the snapshot changed", async () => {

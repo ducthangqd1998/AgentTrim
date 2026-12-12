@@ -107,6 +107,41 @@ pub(super) fn settle_codex_rest(root: &Path, staging: &Path, rest: &[String]) ->
     removed
 }
 
+/// Puts a thread's rollouts back from the backup, where Codex removed them along with a
+/// selected thread. Only paths that are gone are written, so nothing is overwritten.
+pub(super) fn put_back_codex(
+    root: &Path,
+    staging: &Path,
+    rest: &[String],
+    id: &str,
+) -> Result<(), String> {
+    let mut found = false;
+    for relative in rest
+        .iter()
+        .filter(|relative| rollout_id(relative).as_deref() == Some(id))
+    {
+        let target = inside(root, relative)?;
+        if fs::symlink_metadata(&target).is_ok() {
+            continue;
+        }
+        let saved = staging.join(folder_name(Provider::Codex)).join(relative);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|_| PUT_BACK_FAILED.to_owned())?;
+        }
+        if fs::hard_link(&saved, &target).is_err() {
+            fs::copy(&saved, &target).map_err(|_| PUT_BACK_FAILED.to_owned())?;
+        }
+        found = true;
+    }
+    if found {
+        Ok(())
+    } else {
+        Err(PUT_BACK_FAILED.to_owned())
+    }
+}
+
+const PUT_BACK_FAILED: &str = "A pinned thread could not be put back; it is in the backup.";
+
 /// The thread ID at the end of a rollout file name.
 pub(super) fn rollout_id(relative: &str) -> Option<String> {
     let name = Path::new(relative).file_name()?.to_str()?;

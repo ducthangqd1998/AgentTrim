@@ -52,6 +52,8 @@ export function CleanupDialog({
   /** Bumped to review again after a confirmation failed and used up the plan. */
   const [review, setReview] = useState(0);
   const [stale, setStale] = useState(false);
+  /** The separate consent to delete pinned conversations; Rust checks it too. */
+  const [pinsConfirmed, setPinsConfirmed] = useState(false);
   const progress = useCleanupProgress(running);
 
   useEffect(() => {
@@ -64,6 +66,7 @@ export function CleanupDialog({
     setPlan(null);
     setError("");
     setStale(false);
+    setPinsConfirmed(false);
     let live = true;
     planCleanup(selection)
       .then((next) => live && setPlan(next))
@@ -79,7 +82,7 @@ export function CleanupDialog({
     setRunning(true);
     setError("");
     try {
-      onDone(await runCleanup(planId));
+      onDone(await runCleanup(planId, pinsConfirmed));
     } catch (failure) {
       const error = toIpcError(failure);
       setError(error.message);
@@ -136,6 +139,20 @@ export function CleanupDialog({
       {plan && plan.excluded > 0 && (
         <ExcludedNote count={plan.excluded} bytes={plan.excludedBytes} />
       )}
+      {plan && plan.pinned > 0 && (
+        <label class="sheet-confirm">
+          <input
+            type="checkbox"
+            checked={pinsConfirmed}
+            disabled={running}
+            onChange={(event) => setPinsConfirmed(event.currentTarget.checked)}
+          />
+          <span>
+            Also delete {plan.pinned.toLocaleString()} pinned{" "}
+            {plan.pinned === 1 ? "conversation" : "conversations"}
+          </span>
+        </label>
+      )}
       {running && (
         <CleanupProgressBar
           progress={progress ?? { done: 0, total: count, currentId: "" }}
@@ -176,7 +193,13 @@ export function CleanupDialog({
         <button
           type="button"
           class="tb-btn destructive"
-          disabled={!plan || plan.planId === null || !!plan.blocker || running}
+          disabled={
+            !plan ||
+            plan.planId === null ||
+            !!plan.blocker ||
+            running ||
+            (plan.pinned > 0 && !pinsConfirmed)
+          }
           onClick={() => void confirm()}
         >
           {running ? (

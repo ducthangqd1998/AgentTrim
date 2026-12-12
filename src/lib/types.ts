@@ -46,12 +46,24 @@ export type Settings = {
   retention: Partial<Record<Provider, Policy>>;
   /** Projects with their own cleanup rule, by project path. */
   projects: Record<string, ProjectRule>;
+  /** Pinned conversations, each under the source root it was pinned in. */
+  pins?: Pin[];
   automation: Automation;
   /** Scan when AgentTrim opens, and when its window returns after a while. */
   scanOnOpen: boolean;
   scopeRevision: number;
   readWarning: boolean;
 };
+export type Pin = { provider: Provider; root: string; conversationId: string };
+/** IDs pinned in a provider's current source. */
+export function pinnedIds(settings: Settings, provider: Provider): Set<string> {
+  const root = settings.sources.find((s) => s.provider === provider)?.root;
+  return new Set(
+    (settings.pins ?? [])
+      .filter((pin) => pin.provider === provider && pin.root === root)
+      .map((pin) => pin.conversationId),
+  );
+}
 export type SourceChange = {
   provider: Provider;
   candidateId?: number;
@@ -121,6 +133,8 @@ export type CleanupPlan = {
   /** Selected conversations kept because they hold an excluded path. */
   excluded: number;
   excludedBytes: string;
+  /** Selected conversations the user pinned; deleting them needs a separate confirmation. */
+  pinned: number;
   tool: string | null;
   blocker: string | null;
 };
@@ -133,6 +147,8 @@ export type CleanupReport = {
   skipped: CleanupFailure[];
   /** Other conversations the provider removed too (Codex subagent threads), backed up. */
   alsoRemoved: string[];
+  /** Pinned Codex threads removed along with the selection and put back. */
+  restored: string[];
   backup:
     { kind: "trash"; name: string } | { kind: "folder"; path: string } | null;
 };

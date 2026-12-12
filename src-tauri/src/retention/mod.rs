@@ -32,7 +32,7 @@ use crate::{
 use agenttrim_scanner::{Entry, Inventory, Provider, Source, decimal_bytes};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs,
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -115,7 +115,11 @@ fn selected(
     let (scan, entries) = app
         .state::<ScanState>()
         .provider_entries(scan_id, provider)?;
-    let mut selected = select(&entries, &policy, &projects, now);
+    let protect = Protect {
+        pinned: store.pinned(provider)?,
+        ..Protect::default()
+    };
+    let mut selected = select_with(&entries, &policy, &projects, now, false, &protect);
     if let Some(path) = project {
         selected
             .entries

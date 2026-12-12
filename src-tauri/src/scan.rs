@@ -147,6 +147,21 @@ impl ScanState {
     }
 
     /// The current snapshot's scan ID and scan info, if it may be cleaned from.
+    /// Whether the given snapshot, saved or new, has this conversation.
+    pub fn contains(&self, scan_id: u64, provider: Provider, id: &str) -> Result<bool, String> {
+        let inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
+        Ok(inner
+            .snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.summary.scan_id == scan_id)
+            .is_some_and(|snapshot| {
+                snapshot
+                    .entries
+                    .iter()
+                    .any(|entry| entry.provider == provider && entry.conversation_id == id)
+            }))
+    }
+
     /// Every project path in the current snapshot.
     pub fn projects(&self) -> Vec<String> {
         let Ok(inner) = self.0.lock() else {

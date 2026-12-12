@@ -75,6 +75,7 @@ pub fn automatic_selection(
     inventory: &Inventory,
     ruled: &[(Provider, Policy)],
     projects: &BTreeMap<String, ProjectRule>,
+    pins: &BTreeMap<Provider, HashSet<String>>,
     now: i64,
 ) -> (Vec<(Provider, Selected, usize)>, Vec<Skipped>) {
     let protect_unassigned = projects
@@ -102,10 +103,21 @@ pub fn automatic_selection(
             .filter(|entry| entry.provider == provider)
             .cloned()
             .collect();
-        let selected = select_guarded(&entries, policy, projects, now, protect_unassigned);
+        let protect = Protect {
+            pinned: pins.get(&provider).cloned().unwrap_or_default(),
+            ..Protect::default()
+        };
+        let selected = select_with(
+            &entries,
+            policy,
+            projects,
+            now,
+            protect_unassigned,
+            &protect,
+        );
         // Conversations the plain rule would take that the guard kept.
         let guarded = if protect_unassigned {
-            select(&entries, policy, projects, now)
+            select_with(&entries, policy, projects, now, false, &protect)
                 .entries
                 .len()
                 .saturating_sub(selected.entries.len())
@@ -136,7 +148,12 @@ pub(super) fn apply_all(
         .iter()
         .map(|(source, policy)| (source.provider, policy.clone()))
         .collect();
-    let (chosen, skipped) = automatic_selection(&inventory, &by_provider, projects, now);
+    let store = app.state::<Store>();
+    let mut pins = BTreeMap::new();
+    for (provider, _) in &by_provider {
+        pins.insert(*provider, store.pinned(*provider)?);
+    }
+    let (chosen, skipped) = automatic_selection(&inventory, &by_provider, projects, &pins, now);
     let mut summary = Summary {
         skipped,
         ..Summary::default()

@@ -15,6 +15,7 @@ fn main() {
         "save_retention",
         "save_project_rule",
         "save_automation",
+        "save_pin",
         "run_auto_cleanup",
         "get_storage_history",
         "clear_storage_history",

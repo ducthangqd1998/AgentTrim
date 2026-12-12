@@ -20,6 +20,7 @@
     "allow-save-retention",
     "allow-save-project-rule",
     "allow-save-automation",
+    "allow-save-pin",
     "allow-run-auto-cleanup",
     "allow-get-storage-history",
     "allow-clear-storage-history",

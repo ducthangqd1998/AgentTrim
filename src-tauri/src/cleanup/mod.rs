@@ -12,7 +12,7 @@
 //! itself. A Claude Code session is moved, transcript first, into the same backup folder, so
 //! putting the files back restores it. Sessions that Claude Code has open are left alone.
 
-use crate::error::{AppError, CODEX_RUNNING, SOURCE_DISABLED, SOURCES_CHANGED};
+use crate::error::{AppError, CODEX_RUNNING, PINS_UNCONFIRMED, SOURCE_DISABLED, SOURCES_CHANGED};
 use crate::{
     cleanup_plan::{Context, Plans, Stored},
     history::{History, Trigger},
@@ -72,6 +72,9 @@ pub struct Plan {
     excluded: usize,
     #[serde(serialize_with = "decimal_bytes")]
     excluded_bytes: u64,
+    /// Selected conversations the user pinned. Confirming them takes a separate consent,
+    /// which `run_cleanup` checks.
+    pinned: usize,
     /// The provider tool that performs the deletion, if found.
     tool: Option<String>,
     /// Why the cleanup cannot run now. The UI shows it and disables the action.
@@ -91,6 +94,9 @@ pub struct Report {
     /// Other conversations the provider removed along with the selected ones, such as Codex
     /// subagent threads. Their files are in the backup.
     pub(crate) also_removed: Vec<String>,
+    /// Pinned Codex threads the provider removed along with the selection and AgentTrim put
+    /// back from the backup.
+    pub(crate) restored: Vec<String>,
     /// Where the backup went: the Trash, or a folder that could not be moved there.
     pub(crate) backup: Option<Backup>,
 }
@@ -125,6 +131,9 @@ pub(crate) struct Job {
     /// changed later may be in use again, so its conversation is left alone.
     scanned_at: i64,
     codex_delete: CodexDelete,
+    /// Pinned conversation IDs of the source. A pinned Codex thread that the provider removes
+    /// along with a selected one is put back from the backup.
+    pinned: HashSet<String>,
 }
 
 impl Job {
@@ -196,6 +205,7 @@ pub(crate) fn prepare_entries(
         app_data_dir,
         scanned_at,
         codex_delete,
+        pinned: app.state::<Store>().pinned(provider)?,
     })
 }
 
@@ -279,6 +289,7 @@ pub async fn plan_cleanup(app: AppHandle, selection: Selection) -> Result<Plan, 
             bytes: total_bytes(&job.entries),
             excluded: job.skipped.len(),
             excluded_bytes: total_bytes(job.skipped()),
+            pinned: pinned_count(&job.entries, &job.pinned),
             tool: job
                 .tool
                 .as_ref()
@@ -293,6 +304,16 @@ pub async fn plan_cleanup(app: AppHandle, selection: Selection) -> Result<Plan, 
     .map_err(|error: String| AppError::from(error))
 }
 
+/// How many conversations of `entries` are pinned, each ID once.
+fn pinned_count(entries: &[Entry], pinned: &HashSet<String>) -> usize {
+    entries
+        .iter()
+        .map(|entry| entry.conversation_id.as_str())
+        .filter(|id| pinned.contains(*id))
+        .collect::<HashSet<_>>()
+        .len()
+}
+
 pub(crate) fn total_bytes<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> u64 {
     entries
         .into_iter()
@@ -301,13 +322,21 @@ pub(crate) fn total_bytes<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> u
 
 /// Deletes the conversations of a reviewed manual selection, and nothing else.
 #[tauri::command]
-pub async fn run_cleanup(app: AppHandle, plan_id: u64) -> Result<Report, AppError> {
+pub async fn run_cleanup(
+    app: AppHandle,
+    plan_id: u64,
+    confirm_pinned: Option<bool>,
+) -> Result<Report, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<ScanState>();
         let guard = state.inner().begin_cleanup()?;
         let (current, _) = context(&app, false)?;
         let plan = app.state::<Plans>().take(plan_id, current)?;
         let job = prepare_entries(&app, plan.provider, plan.scan, plan.entries)?;
+        // Pins cannot change between review and here: changing one drops every plan.
+        if pinned_count(&job.entries, &job.pinned) > 0 && confirm_pinned != Some(true) {
+            return Err(PINS_UNCONFIRMED.to_owned());
+        }
         run_job(&app, &job, &guard, Trigger::Manual)
     })
     .await
@@ -364,6 +393,7 @@ fn execute_with(
         failed,
         skipped,
         also_removed,
+        restored,
     } = delete_backed_up(job, staging, on_progress)?;
 
     // 4. Hand the backup to the Trash. If that fails, the folder stays where it is.
@@ -395,6 +425,7 @@ fn execute_with(
         failed,
         skipped,
         also_removed,
+        restored,
         backup,
     })
 }
@@ -408,6 +439,8 @@ struct Outcome<'a> {
     skipped: Vec<Failure>,
     /// IDs of other conversations the provider removed too, backed up beforehand.
     also_removed: Vec<String>,
+    /// Pinned threads among those, put back.
+    restored: Vec<String>,
 }
 
 /// Steps 1 to 3 of a cleanup: the entries deleted, with a backup of each in `staging`, and
@@ -421,6 +454,7 @@ fn delete_backed_up<'a>(
     let mut failed = Vec::new();
     let mut done = Vec::new();
     let mut also_removed = Vec::new();
+    let mut restored = Vec::new();
     let mut skipped: Vec<Failure> = job
         .skipped
         .iter()
@@ -515,7 +549,17 @@ fn delete_backed_up<'a>(
                             Err(reason) => fail(index, reason, &mut kept),
                         }
                     }
-                    also_removed = settle_codex_rest(&job.root, staging, &rest);
+                    let removed = settle_codex_rest(&job.root, staging, &rest);
+                    let (pinned, others): (Vec<String>, Vec<String>) =
+                        removed.into_iter().partition(|id| job.pinned.contains(id));
+                    also_removed = others;
+                    for id in pinned {
+                        match put_back_codex(&job.root, staging, &rest, &id) {
+                            Ok(()) => restored.push(id),
+                            // Still in the backup; the report says so.
+                            Err(_) => also_removed.push(id),
+                        }
+                    }
                 }
             }
         }
@@ -592,6 +636,7 @@ fn delete_backed_up<'a>(
         failed,
         skipped,
         also_removed,
+        restored,
     })
 }
 

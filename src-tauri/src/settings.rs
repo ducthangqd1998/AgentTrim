@@ -1,9 +1,11 @@
 use crate::cleanup_plan::Plans;
+use crate::error::{AppError, SNAPSHOT_REPLACED, SOURCE_DISABLED};
 use crate::retention::{Automation, MAX_PROJECT_RULES, Policy, ProjectRule, Schedule};
+use crate::scan::ScanState;
 use agenttrim_scanner::{Provider, Source};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     path::{Component, Path, PathBuf},
     sync::{Mutex, MutexGuard},
@@ -64,6 +66,10 @@ struct Settings {
     /// Projects with their own cleanup rule, by project path, under every provider.
     #[serde(default)]
     projects: BTreeMap<String, ProjectRule>,
+    /// Conversations the user pinned: never selected by a rule, and deleted by hand only
+    /// after a separate confirmation. Missing in settings saved before pins existed.
+    #[serde(default)]
+    pins: BTreeSet<Pin>,
     /// When rules run without being applied by hand. Off unless the user turns it on.
     #[serde(default)]
     automation: Automation,
@@ -71,6 +77,18 @@ struct Settings {
     #[serde(default = "yes")]
     scan_on_open: bool,
 }
+
+/// A pinned conversation. The source root is part of the key, so the same ID under another
+/// root, or after the root changes, is not pinned.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pin {
+    pub provider: Provider,
+    pub root: PathBuf,
+    pub conversation_id: String,
+}
+
+pub const MAX_PINS: usize = 5000;
 
 fn yes() -> bool {
     true
@@ -163,6 +181,7 @@ impl Store {
             },
             retention: BTreeMap::new(),
             projects: BTreeMap::new(),
+            pins: BTreeSet::new(),
             automation: Automation::default(),
             scan_on_open: true,
         };
@@ -260,6 +279,68 @@ impl Store {
     /// Every project's own rule, by project path.
     pub fn project_rules(&self) -> Result<BTreeMap<String, ProjectRule>, String> {
         Ok(self.lock()?.settings.projects.clone())
+    }
+
+    /// The pinned conversation IDs of a provider's current source.
+    pub fn pinned(&self, provider: Provider) -> Result<HashSet<String>, String> {
+        let inner = self.lock()?;
+        let Some(source) = inner
+            .settings
+            .sources
+            .iter()
+            .find(|source| source.provider == provider)
+        else {
+            return Ok(HashSet::new());
+        };
+        Ok(inner
+            .settings
+            .pins
+            .iter()
+            .filter(|pin| pin.provider == provider && pin.root == source.root)
+            .map(|pin| pin.conversation_id.clone())
+            .collect())
+    }
+
+    /// Pins or unpins a conversation of the provider's current source. Returns whether
+    /// anything changed; a change bumps the rules revision.
+    pub fn set_pin(
+        &self,
+        provider: Provider,
+        conversation_id: String,
+        pinned: bool,
+    ) -> Result<bool, String> {
+        let mut inner = self.lock()?;
+        if inner.read_warning {
+            return Err("Review and save a source before pinning.".into());
+        }
+        let root = inner
+            .settings
+            .sources
+            .iter()
+            .find(|source| source.provider == provider)
+            .map(|source| source.root.clone())
+            .ok_or(SOURCE_DISABLED)?;
+        let pin = Pin {
+            provider,
+            root,
+            conversation_id,
+        };
+        let mut next = inner.settings.clone();
+        let changed = if pinned {
+            next.pins.insert(pin)
+        } else {
+            next.pins.remove(&pin)
+        };
+        if !changed {
+            return Ok(false);
+        }
+        if next.pins.len() > MAX_PINS {
+            return Err(format!("Up to {MAX_PINS} conversations can be pinned."));
+        }
+        self.persist(&next)?;
+        inner.rules_revision += 1;
+        inner.settings = next;
+        Ok(true)
     }
 
     pub fn automation(&self) -> Result<Automation, String> {
@@ -511,6 +592,31 @@ pub fn save_project_rule(
     Ok(view(&inner))
 }
 
+/// Pins or unpins a conversation of the current snapshot. Every reviewed plan is dropped: a
+/// pin changes what a rule selects and what a manual cleanup must confirm.
+#[tauri::command]
+pub fn save_pin(
+    store: State<'_, Store>,
+    plans: State<'_, Plans>,
+    scans: State<'_, ScanState>,
+    scan_id: u64,
+    provider: Provider,
+    conversation_id: String,
+    pinned: bool,
+) -> Result<View, AppError> {
+    // Only a conversation the snapshot shows can be pinned; unpinning needs no such check,
+    // so a pin whose conversation is gone can still be removed.
+    if pinned && !scans.contains(scan_id, provider, &conversation_id)? {
+        return Err(SNAPSHOT_REPLACED.into());
+    }
+    let changed = store.set_pin(provider, conversation_id, pinned)?;
+    if changed {
+        plans.clear();
+    }
+    let inner = store.lock()?;
+    Ok(view(&inner))
+}
+
 #[tauri::command]
 pub fn save_automation(
     store: State<'_, Store>,
@@ -583,6 +689,52 @@ mod tests {
         let inner = store.lock().unwrap();
         assert!(!inner.read_warning);
         assert_eq!(inner.settings.appearance.accent, Accent::Sky);
+    }
+
+    #[test]
+    fn pins_survive_a_restart_and_belong_to_one_source_root() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().to_owned();
+        let path = home.join("settings.json");
+        let saved = serde_json::json!({
+            "version": 1,
+            "sources": [
+                { "provider": "codex", "root": home.join(".codex"), "enabled": true, "exclusions": [] },
+                { "provider": "antigravity", "root": home.join(".gemini/antigravity"), "enabled": false, "exclusions": [] },
+                { "provider": "claude", "root": home.join(".claude"), "enabled": false, "exclusions": [] },
+            ],
+            "appearance": { "theme": "dark", "transparency": true },
+        });
+        fs::write(&path, saved.to_string()).unwrap();
+        let store = Store::new(path.clone(), home.clone());
+        // Settings saved before pins load with none.
+        assert!(store.pinned(Provider::Codex).unwrap().is_empty());
+        let (_, before) = store.revisions().unwrap();
+        assert!(store.set_pin(Provider::Codex, "a".into(), true).unwrap());
+        // Pinning twice changes nothing and keeps the revision.
+        assert!(!store.set_pin(Provider::Codex, "a".into(), true).unwrap());
+        let (_, after) = store.revisions().unwrap();
+        assert_eq!(after, before + 1);
+        // The same ID under another provider is not pinned.
+        assert!(store.pinned(Provider::Claude).unwrap().is_empty());
+        drop(store);
+
+        let store = Store::new(path.clone(), home.clone());
+        assert!(store.pinned(Provider::Codex).unwrap().contains("a"));
+        // Another root for the same provider does not carry the pin.
+        {
+            let mut inner = store.lock().unwrap();
+            inner.settings.sources[0].root = home.join("other-codex");
+        }
+        assert!(store.pinned(Provider::Codex).unwrap().is_empty());
+        {
+            let mut inner = store.lock().unwrap();
+            inner.settings.sources[0].root = home.join(".codex");
+        }
+        assert!(store.set_pin(Provider::Codex, "a".into(), false).unwrap());
+        drop(store);
+        let store = Store::new(path, home);
+        assert!(store.pinned(Provider::Codex).unwrap().is_empty());
     }
 
     #[test]

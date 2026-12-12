@@ -391,6 +391,7 @@ fn test_job(provider: Provider, root: &Path, entries: Vec<Entry>, exclusions: &[
         codex_delete: |_, _, ids, _| {
             panic!("no provider call expected, got {ids:?}");
         },
+        pinned: HashSet::new(),
     }
 }
 
@@ -594,6 +595,35 @@ fn threads_codex_removes_with_the_selection_stay_in_the_backup() {
     );
     assert!(!staged.join(rollout_path(OTHER)).exists());
     assert!(root.join(rollout_path(OTHER)).is_file());
+}
+
+#[test]
+fn a_pinned_thread_codex_removes_with_its_parent_is_put_back() {
+    CALLS.with(|calls| calls.borrow_mut().clear());
+    let (_dir, root) = codex_home();
+    let staging = tempfile::tempdir().unwrap();
+    let mut job = test_job(
+        Provider::Codex,
+        &root,
+        vec![entry(Provider::Codex, PARENT, &[rollout_path(PARENT)])],
+        &[],
+    );
+    job.codex_delete = fake_codex;
+    job.pinned = HashSet::from([CHILD.to_owned()]);
+    let outcome = delete_backed_up(&job, staging.path(), &mut |_, _, _| {}).unwrap();
+    assert_eq!(outcome.done.len(), 1);
+    assert!(outcome.also_removed.is_empty());
+    assert_eq!(outcome.restored, [CHILD]);
+    assert_eq!(
+        fs::read(root.join(rollout_path(CHILD))).unwrap(),
+        CHILD.as_bytes()
+    );
+    assert!(!root.join(rollout_path(PARENT)).exists());
+    // A file already back in place is never overwritten.
+    write(&root.join(rollout_path(CHILD)), b"newer");
+    let rest = vec![rollout_path(CHILD)];
+    assert!(put_back_codex(&root, staging.path(), &rest, CHILD).is_err());
+    assert_eq!(fs::read(root.join(rollout_path(CHILD))).unwrap(), b"newer");
 }
 
 #[test]

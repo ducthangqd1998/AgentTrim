@@ -9,6 +9,8 @@
 use serde::Serialize;
 
 pub const PLAN_EXPIRED: &str = "This review is no longer current. Review the cleanup again.";
+pub const PINS_UNCONFIRMED: &str =
+    "This review includes pinned conversations. Confirm them, then review the cleanup again.";
 pub const SNAPSHOT_REPLACED: &str = "This snapshot has been replaced. Scan again.";
 pub const SNAPSHOT_RESTORED: &str =
     "These results are from an earlier session. Scan again before deleting.";
@@ -48,7 +50,7 @@ pub struct AppError {
 impl From<String> for AppError {
     fn from(message: String) -> Self {
         let code = match message.as_str() {
-            PLAN_EXPIRED => Code::PlanExpired,
+            PLAN_EXPIRED | PINS_UNCONFIRMED => Code::PlanExpired,
             SNAPSHOT_REPLACED | SNAPSHOT_RESTORED | SOURCES_CHANGED | SOURCE_DISABLED => {
                 Code::SourceChanged
             }

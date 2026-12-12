@@ -2217,3 +2217,28 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Pins */
+.pin-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-sm);
+  color: var(--secondary);
+}
+.entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 0 40px;
+}
+.entry-actions .muted-caption {
+  margin: 0;
+}
+.sheet-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-weight: 600;
+}

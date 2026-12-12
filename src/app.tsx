@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
+import { useScan } from "./hooks/useScan";
 import {
   ArrowDown,
   ArrowLeft,
@@ -26,7 +27,6 @@ import antigravityIcon from "./assets/antigravity.svg";
 import claudeIcon from "./assets/claude.svg";
 import logoIcon from "./assets/logo.png";
 import {
-  cancelScan,
   compareGroups,
   defaults,
   emptyPolicy,
@@ -40,7 +40,6 @@ import {
   formatDate,
   formatSize,
   getSettings,
-  getSnapshot,
   groupLabels,
   shortPath,
   listEntries,
@@ -60,7 +59,6 @@ import {
   saveProjectRule,
   saveRetention,
   saveSettings,
-  startScan,
 } from "./inventory";
 import type {
   Accent,
@@ -78,7 +76,6 @@ import type {
   Page,
   Policy,
   ProjectRule,
-  Progress,
   Provider,
   RetentionPlan,
   Settings,
@@ -345,9 +342,6 @@ const sortOptions: readonly SelectOption<Sort>[] = [
   { value: "modified", label: "Recently modified" },
 ];
 
-/** Seconds after which returning to the window refreshes results. */
-const REFRESH_AFTER = 15 * 60;
-
 /** When a snapshot was taken, and whether it is from an earlier session. */
 const scannedLabel = (report: Snapshot) =>
   `${report.restored ? "Last scanned" : "Scanned"} ${formatDate(report.finishedAt)}`;
@@ -392,8 +386,36 @@ export function App() {
     ...defaults,
     appearance: savedAppearance() ?? defaults.appearance,
   }));
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [demo, setDemo] = useState(!desktop);
+  // Its callbacks run after render, once the state they set exists.
+  const launched = useRef(false);
+  const scanner = useScan({
+    onNotice: (next) => setNotice(next),
+    onSnapshot: (next) =>
+      // Stay on the open group when it still exists in the new snapshot.
+      setGroup((open) =>
+        open
+          ? (next?.groups.find((item) => groupKey(item) === groupKey(open)) ??
+            null)
+          : null,
+      ),
+    onSettled: () => {
+      if (autoPending.current) {
+        autoPending.current = false;
+        // After this render, so the tick no longer sees a running scan.
+        setTimeout(() => void autoTick.current(), 0);
+      }
+    },
+    onCancelled: () => requestAnimationFrame(() => scanButton.current?.focus()),
+    refreshOnFocus:
+      desktop &&
+      launched.current &&
+      canScan &&
+      !demo &&
+      settings.scanOnOpen &&
+      !settings.readWarning,
+  });
+  const { snapshot, scanning, progress, failure } = scanner;
   const [group, setGroup] = useState<Group | null>(null);
   const [provider, setProvider] = useState<Provider | "all">("all");
   const [search, setSearch] = useState("");
@@ -423,14 +445,7 @@ export function App() {
   );
   const [sourcesOpen, setSourcesOpen] = useState(true);
   const [projectsOpen, setProjectsOpen] = useState(true);
-  const [failure, setFailure] = useState<Coverage[]>([]);
-  const [scanning, setScanning] = useState(false);
   const [savingAppearance, setSavingAppearance] = useState(false);
-  const [progress, setProgress] = useState<Extract<
-    Progress,
-    { type: "observed" }
-  > | null>(null);
-  const activeScan = useRef<number | null>(null);
   const scanButton = useRef<HTMLButtonElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -476,10 +491,7 @@ export function App() {
         setSettings(next);
         return next;
       }),
-      getSnapshot().then((next) => {
-        setSnapshot(next);
-        return next;
-      }),
+      scanner.restore(),
     ])
       .then(([next]) => {
         if (next.scanOnOpen && !next.readWarning && canScan)
@@ -487,23 +499,6 @@ export function App() {
       })
       .catch((error) => setNotice({ text: String(error), error: true }))
       .finally(() => (launched.current = true));
-  }, []);
-
-  // Coming back to the window after a while refreshes results, as opening it does.
-  const launched = useRef(false);
-  const refreshOnFocus = useRef(() => {});
-  refreshOnFocus.current = () => {
-    // The window gains focus as it opens; the launch scan covers that.
-    if (!launched.current || !canScan || demo || scanning || !settings.scanOnOpen || settings.readWarning)
-      return;
-    if (snapshot && Date.now() / 1000 - snapshot.finishedAt < REFRESH_AFTER) return;
-    void scan(null, true);
-  };
-  useEffect(() => {
-    if (!desktop) return;
-    const onFocus = () => refreshOnFocus.current();
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
   // Scheduled cleanup: ask on launch and every 15 minutes. The backend decides whether a run
@@ -553,97 +548,19 @@ export function App() {
     }
   }, [settings.appearance]);
 
-  /**
-   * Starts a scan. `after` keeps a message, such as a cleanup result, on screen. A
-   * background scan, started by AgentTrim rather than the user, leaves the current message
-   * alone and stays quiet when it cannot start, for example during a cleanup.
-   */
-  async function scan(
+  /** Starts a scan; the browser preview's sample groups do not exist in a real one. */
+  function scan(
     after: { text: string; error: boolean } | null = null,
     background = false,
   ) {
-    // Keep the current page during a scan. Sample groups do not exist in a real snapshot.
     if (demo) setGroup(null);
     setDemo(false);
-    setFailure([]);
-    if (!background) setNotice(after);
-    setScanning(true);
-    setProgress(null);
-    activeScan.current = null;
-    let finished = false;
-    try {
-      const id = await startScan((message) => {
-        if (
-          finished ||
-          (activeScan.current !== null && activeScan.current !== message.scanId)
-        )
-          return;
-        activeScan.current = message.scanId;
-        if (message.type === "observed") {
-          setProgress(message);
-          return;
-        }
-        finished = true;
-        activeScan.current = null;
-        setScanning(false);
-        setProgress(null);
-        if (autoPending.current) {
-          autoPending.current = false;
-          // After this render, so the tick no longer sees a running scan.
-          setTimeout(() => void autoTick.current(), 0);
-        }
-        if (message.outcome === "complete" || message.outcome === "partial") {
-          void getSnapshot()
-            .then((next) => {
-              setSnapshot((old) =>
-                old && next && old.scanId > next.scanId ? old : next,
-              );
-              // Stay on the open group when it still exists in the new snapshot.
-              setGroup((open) =>
-                open
-                  ? (next?.groups.find(
-                      (item) => groupKey(item) === groupKey(open),
-                    ) ?? null)
-                  : null,
-              );
-            })
-            .catch((error) => setNotice({ text: String(error), error: true }));
-        } else {
-          setFailure(message.sources);
-          const cancelled = message.outcome === "cancelled";
-          const unsupported =
-            message.sources.length > 0 &&
-            message.sources.every((source) => "unsupportedPlatform" in source.issues);
-          const text = cancelled
-            ? "Scan cancelled. Previous results are unchanged."
-            : message.outcome === "settingsChanged"
-              ? "Scan scope changed. Start another scan to refresh results."
-              : unsupported
-                ? `Scanning is not supported on ${platformNames[platform]}. It runs on macOS, Windows, and Linux.`
-                : "No enabled source could be scanned. Review your source folders.";
-          setNotice({ text, error: !cancelled });
-          if (cancelled)
-            requestAnimationFrame(() => scanButton.current?.focus());
-        }
-      });
-      if (!finished) activeScan.current = id;
-    } catch (error) {
-      setScanning(false);
-      if (!background) setNotice({ text: String(error), error: true });
-    }
+    return scanner.scan(after, background);
   }
 
   const scanNow = useRef(scan);
   scanNow.current = scan;
-
-  async function cancel() {
-    if (activeScan.current === null) return;
-    try {
-      await cancelScan(activeScan.current);
-    } catch (error) {
-      setNotice({ text: String(error), error: true });
-    }
-  }
+  const cancel = scanner.cancel;
 
   async function changeAppearance(appearance: Appearance) {
     if (!desktop) {

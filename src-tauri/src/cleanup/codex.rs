@@ -1,6 +1,7 @@
 //! Codex: deleting threads through `codex app-server`, and backing up the threads a deletion can take along.
 
 use super::*;
+use crate::error::short_reason;
 
 /// `thread/delete` requests written to the Codex app server before reading their answers.
 /// Pipelining hides the per-request round trip; a small window keeps a hung server cheap.
@@ -86,7 +87,7 @@ pub(super) fn back_up_codex_rest(
     }
 }
 
-pub(super) const CODEX_REST_FAILED: &str = "Codex can delete other threads with the selected ones, and they could not all be backed up first, so nothing was deleted.";
+pub(super) use crate::error::CODEX_REST_FAILED;
 
 /// After a Codex deletion: drops the backup of each rollout outside the selection that is
 /// still in place, and returns the IDs of those Codex removed, whose backup stays.
@@ -246,7 +247,7 @@ impl<'a> Server<'a> {
                     .get("message")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or("unknown error");
-                return Err(format!("Codex refused: {text}"));
+                return Err(format!("Codex refused: {}", short_reason(text)));
             }
             return Ok(message.get("result").cloned().unwrap_or_default());
         }
@@ -293,10 +294,12 @@ impl<'a> Server<'a> {
             let outcome = match message.get("error") {
                 Some(error) => Err(format!(
                     "Codex refused: {}",
-                    error
-                        .get("message")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("unknown error")
+                    short_reason(
+                        error
+                            .get("message")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("unknown error")
+                    )
                 )),
                 None => Ok(message.get("result").cloned().unwrap_or_default()),
             };

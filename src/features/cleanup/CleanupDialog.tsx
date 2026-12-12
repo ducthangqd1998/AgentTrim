@@ -6,6 +6,7 @@ import {
   providerNames,
   runCleanup,
 } from "../../inventory";
+import { recovery, toIpcError } from "../../lib/errors";
 import { CleanupProgressBar } from "../../components/CleanupProgressBar";
 import { useCleanupProgress } from "../../hooks/useCleanupProgress";
 import type {
@@ -80,11 +81,16 @@ export function CleanupDialog({
     try {
       onDone(await runCleanup(planId));
     } catch (failure) {
-      // The plan is used up either way; a new review is needed to try again.
-      setPlan(null);
-      setStale(true);
-      setError(String(failure));
+      const error = toIpcError(failure);
+      setError(error.message);
       setRunning(false);
+      // A busy scan or provider took nothing: the same plan can run again. Otherwise the
+      // plan is used up or outdated, and only a new review, or a new scan, can follow.
+      const next = recovery(error.code);
+      if (next !== "retry") {
+        setPlan(null);
+        setStale(next === "review");
+      }
     }
   }
 

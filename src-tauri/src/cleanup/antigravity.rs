@@ -1,6 +1,7 @@
 //! Antigravity: deleting conversations with `agy conversations clean`.
 
 use super::*;
+use crate::error::short_reason;
 
 pub(super) fn agy_clean(agy: &Path, app_data_dir: &str, id: &str) -> Result<(), String> {
     let mut command = Command::new(agy);
@@ -36,7 +37,7 @@ pub(super) fn agy_clean(agy: &Path, app_data_dir: &str, id: &str) -> Result<(), 
             .lines()
             .find(|line| !line.trim().is_empty())
             .unwrap_or("unknown error");
-        Err(format!("Antigravity refused: {}", line.trim()))
+        Err(format!("Antigravity refused: {}", short_reason(line)))
     }
 }
 

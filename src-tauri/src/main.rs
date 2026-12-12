@@ -2,6 +2,7 @@
 
 mod cleanup;
 mod cleanup_plan;
+mod error;
 mod retention;
 mod scan;
 mod settings;

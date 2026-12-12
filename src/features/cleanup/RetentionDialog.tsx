@@ -9,6 +9,7 @@ import {
   reviewRetention,
   runRetention,
 } from "../../inventory";
+import { recovery, toIpcError } from "../../lib/errors";
 import type { CleanupReport, Provider, RetentionPlan } from "../../inventory";
 import { CleanupProgressBar } from "../../components/CleanupProgressBar";
 import { useCleanupProgress } from "../../hooks/useCleanupProgress";
@@ -64,10 +65,16 @@ export function RetentionDialog({
     try {
       onDone(await runRetention(planId));
     } catch (failure) {
-      setPlan(null);
-      setStale(true);
-      setError(String(failure));
+      const error = toIpcError(failure);
+      setError(error.message);
       setRunning(false);
+      // A busy scan or provider took nothing: the same plan can run again. Otherwise the
+      // plan is used up or outdated, and only a new review, or a new scan, can follow.
+      const next = recovery(error.code);
+      if (next !== "retry") {
+        setPlan(null);
+        setStale(next === "review");
+      }
     }
   }
 

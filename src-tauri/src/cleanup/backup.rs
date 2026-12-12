@@ -7,8 +7,7 @@ pub(super) fn backup_folder(data_dir: &Path) -> Result<PathBuf, String> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_secs());
     let path = data_dir.join(format!("AgentTrim backup {stamp}"));
-    fs::create_dir_all(&path)
-        .map_err(|error| format!("Could not create a backup folder: {error}"))?;
+    fs::create_dir_all(&path).map_err(|_| crate::error::BACKUP_FOLDER_FAILED.to_owned())?;
     Ok(path)
 }
 

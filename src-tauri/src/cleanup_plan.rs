@@ -43,7 +43,7 @@ struct Inner {
     live: VecDeque<(u64, Stored)>,
 }
 
-pub const EXPIRED: &str = "This review is no longer current. Review the cleanup again.";
+pub use crate::error::PLAN_EXPIRED as EXPIRED;
 
 impl Plans {
     /// Keeps a plan and returns its ID.

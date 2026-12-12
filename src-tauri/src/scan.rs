@@ -44,7 +44,10 @@ pub struct Selection {
     pub conversation_ids: Option<Vec<String>>,
 }
 
-const RESTORED: &str = "These results are from an earlier session. Scan again before deleting.";
+use crate::error::{
+    AppError, CLEANUP_RUNNING, SCAN_ALREADY_RUNNING, SCAN_RUNNING, SNAPSHOT_REPLACED,
+    SNAPSHOT_RESTORED as RESTORED, WAIT_FOR_CLEANUP,
+};
 
 impl ScanState {
     /// Shows the snapshot saved at `cache` by an earlier session, if it was taken with these
@@ -71,7 +74,7 @@ impl ScanState {
             .snapshot
             .as_ref()
             .filter(|snapshot| snapshot.summary.scan_id == selection.scan_id)
-            .ok_or("This snapshot has been replaced. Scan again, then select again.")?;
+            .ok_or(SNAPSHOT_REPLACED)?;
         if snapshot.summary.restored {
             return Err(RESTORED.into());
         }
@@ -105,7 +108,7 @@ impl ScanState {
             .snapshot
             .as_ref()
             .filter(|snapshot| snapshot.summary.scan_id == scan_id)
-            .ok_or("This snapshot has been replaced. Scan again.")?;
+            .ok_or(SNAPSHOT_REPLACED)?;
         if snapshot.summary.restored {
             return Err(RESTORED.into());
         }
@@ -123,10 +126,10 @@ impl ScanState {
     pub fn begin_cleanup(&self) -> Result<CleanupGuard<'_>, String> {
         let mut inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
         if inner.running.is_some() {
-            return Err("Wait for the scan to finish.".into());
+            return Err(SCAN_RUNNING.into());
         }
         if inner.cleaning {
-            return Err("A cleanup is already running.".into());
+            return Err(CLEANUP_RUNNING.into());
         }
         inner.cleaning = true;
         Ok(CleanupGuard(self))
@@ -142,10 +145,7 @@ impl ScanState {
     /// The current snapshot's scan ID and scan info, if it may be cleaned from.
     pub fn current(&self) -> Result<(u64, ScanInfo), String> {
         let inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
-        let snapshot = inner
-            .snapshot
-            .as_ref()
-            .ok_or("This snapshot has been replaced. Scan again.")?;
+        let snapshot = inner.snapshot.as_ref().ok_or(SNAPSHOT_REPLACED)?;
         if snapshot.summary.restored {
             return Err(RESTORED.into());
         }
@@ -345,7 +345,7 @@ pub enum Outcome {
 }
 
 #[tauri::command]
-pub fn start_scan(app: AppHandle, on_progress: Channel<Progress>) -> Result<u64, String> {
+pub fn start_scan(app: AppHandle, on_progress: Channel<Progress>) -> Result<u64, AppError> {
     let (revision, sources) = app.state::<Store>().sources()?;
     if sources.is_empty() {
         return Err("Enable a source in Settings before scanning.".into());
@@ -353,10 +353,10 @@ pub fn start_scan(app: AppHandle, on_progress: Channel<Progress>) -> Result<u64,
     let state = app.state::<ScanState>();
     let mut inner = state.0.lock().map_err(|_| "Scan state is unavailable.")?;
     if inner.running.is_some() {
-        return Err("A scan is already running.".into());
+        return Err(SCAN_ALREADY_RUNNING.into());
     }
     if inner.cleaning {
-        return Err("Wait for the cleanup to finish.".into());
+        return Err(WAIT_FOR_CLEANUP.into());
     }
     inner.next_id += 1;
     let id = inner.next_id;
@@ -609,7 +609,7 @@ pub fn page(entries: &[Entry], query: &Query) -> Page {
 }
 
 #[tauri::command]
-pub async fn list_entries(app: AppHandle, query: Query) -> Result<Page, String> {
+pub async fn list_entries(app: AppHandle, query: Query) -> Result<Page, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<ScanState>();
         let inner = state.0.lock().map_err(|_| "Scan state is unavailable.")?;
@@ -617,11 +617,11 @@ pub async fn list_entries(app: AppHandle, query: Query) -> Result<Page, String> 
             .snapshot
             .as_ref()
             .filter(|snapshot| snapshot.summary.scan_id == query.scan_id)
-            .ok_or("This snapshot has been replaced. Open its project again.")?;
+            .ok_or(SNAPSHOT_REPLACED)?;
         Ok(page(&snapshot.entries, &query))
     })
     .await
-    .map_err(|_| "Could not read the snapshot page.".to_owned())?
+    .map_err(|_| AppError::from("Could not read the snapshot page."))?
 }
 
 #[cfg(test)]

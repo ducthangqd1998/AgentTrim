@@ -158,3 +158,40 @@ describe("RetentionDialog", () => {
     expect(deleteButton()).toHaveProperty("disabled", true);
   });
 });
+
+describe("recovery after a failed confirmation", () => {
+  it("keeps the plan when only the provider was busy", async () => {
+    tauri.on("plan_cleanup", plan());
+    let attempts = 0;
+    tauri.on("run_cleanup", () => {
+      attempts += 1;
+      return attempts === 1
+        ? Promise.reject({ code: "providerBusy", message: "A cleanup is already running.", retryable: true })
+        : report;
+    });
+    const onDone = vi.fn();
+    render(<CleanupDialog selection={selection} label="a" onClose={() => {}} onDone={onDone} />);
+    await waitFor(() => expect(deleteButton()).toHaveProperty("disabled", false));
+    fireEvent.click(deleteButton());
+    await screen.findByText("A cleanup is already running.");
+    expect(screen.queryByRole("button", { name: "Review again" })).toBeNull();
+    await waitFor(() => expect(deleteButton()).toHaveProperty("disabled", false));
+    fireEvent.click(deleteButton());
+    await waitFor(() => expect(onDone).toHaveBeenCalledWith(report));
+    expect(tauri.callsTo("plan_cleanup").length).toBe(1);
+    expect(tauri.callsTo("run_cleanup").map((call) => call.args)).toEqual([{ planId: 41 }, { planId: 41 }]);
+  });
+
+  it("asks for a scan, not a review, when the snapshot changed", async () => {
+    tauri.on("plan_cleanup", plan());
+    tauri.on("run_cleanup", () =>
+      Promise.reject({ code: "sourceChanged", message: "This snapshot has been replaced. Scan again.", retryable: false }),
+    );
+    render(<CleanupDialog selection={selection} label="a" onClose={() => {}} onDone={() => {}} />);
+    await waitFor(() => expect(deleteButton()).toHaveProperty("disabled", false));
+    fireEvent.click(deleteButton());
+    await screen.findByText("This snapshot has been replaced. Scan again.");
+    expect(screen.queryByRole("button", { name: "Review again" })).toBeNull();
+    expect(deleteButton()).toHaveProperty("disabled", true);
+  });
+});

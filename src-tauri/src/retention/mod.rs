@@ -21,6 +21,7 @@
 //! asks `run_auto_cleanup` on launch and every few minutes; the command decides whether a run
 //! is due, scans the sources that have a rule, applies each rule, and records the result.
 
+use crate::error::AppError;
 use crate::{
     cleanup::{self, Backup, Report},
     cleanup_plan::{Context, Plans, Stored},
@@ -206,12 +207,13 @@ pub async fn plan_retention(
     scan_id: u64,
     provider: Provider,
     project: Option<String>,
-) -> Result<Plan, String> {
+) -> Result<Plan, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         build_plan(&app, scan_id, provider, project.as_deref()).map(|(_, _, plan, _)| plan)
     })
     .await
-    .map_err(|_| "Could not check the cleanup rule.".to_owned())?
+    .map_err(|_| AppError::from("Could not check the cleanup rule."))?
+    .map_err(|error: String| AppError::from(error))
 }
 
 /// Reviews what a rule would delete and keeps that list under a `planId`, which
@@ -222,7 +224,7 @@ pub async fn review_retention(
     scan_id: u64,
     provider: Provider,
     project: Option<String>,
-) -> Result<Plan, String> {
+) -> Result<Plan, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let (scope_revision, _) = app.state::<Store>().revisions()?;
         let (scan, rules_revision, mut plan, allowed) =
@@ -243,12 +245,13 @@ pub async fn review_retention(
         Ok(plan)
     })
     .await
-    .map_err(|_| "Could not check the cleanup rule.".to_owned())?
+    .map_err(|_| AppError::from("Could not check the cleanup rule."))?
+    .map_err(|error: String| AppError::from(error))
 }
 
 /// Deletes the conversations of a reviewed rule plan, and nothing else.
 #[tauri::command]
-pub async fn run_retention(app: AppHandle, plan_id: u64) -> Result<Report, String> {
+pub async fn run_retention(app: AppHandle, plan_id: u64) -> Result<Report, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<ScanState>();
         let guard = state.inner().begin_cleanup()?;
@@ -269,12 +272,13 @@ pub async fn run_retention(app: AppHandle, plan_id: u64) -> Result<Report, Strin
         cleanup::run_job(&app, &job, &guard)
     })
     .await
-    .map_err(|_| "The cleanup stopped unexpectedly.".to_owned())?
+    .map_err(|_| AppError::from("The cleanup stopped unexpectedly."))?
+    .map_err(|error: String| AppError::from(error))
 }
 
 /// Runs the cleanup rules if a run is due. `None` means nothing ran.
 #[tauri::command]
-pub async fn run_auto_cleanup(app: AppHandle) -> Result<Option<AutoReport>, String> {
+pub async fn run_auto_cleanup(app: AppHandle) -> Result<Option<AutoReport>, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let store = app.state::<Store>();
         let automation = store.automation()?;
@@ -332,7 +336,8 @@ pub async fn run_auto_cleanup(app: AppHandle) -> Result<Option<AutoReport>, Stri
         Ok(Some(report))
     })
     .await
-    .map_err(|_| "The automatic cleanup stopped unexpectedly.".to_owned())?
+    .map_err(|_| AppError::from("The automatic cleanup stopped unexpectedly."))?
+    .map_err(|error: String| AppError::from(error))
 }
 
 /// Claude Code deletes sessions older than `cleanupPeriodDays` (30 by default) when it

@@ -12,6 +12,7 @@
 //! itself. A Claude Code session is moved, transcript first, into the same backup folder, so
 //! putting the files back restores it. Sessions that Claude Code has open are left alone.
 
+use crate::error::{AppError, CODEX_RUNNING, SOURCE_DISABLED, SOURCES_CHANGED};
 use crate::{
     cleanup_plan::{Context, Plans, Stored},
     scan::{CleanupGuard, ScanInfo, ScanState, Selection},
@@ -151,12 +152,12 @@ pub(crate) fn prepare_entries(
     }
     let (current, sources) = app.state::<Store>().sources()?;
     if current != revision {
-        return Err("Sources changed since this scan. Scan again before deleting.".into());
+        return Err(SOURCES_CHANGED.into());
     }
     let source = sources
         .into_iter()
         .find(|source| source.provider == provider)
-        .ok_or("This source is no longer enabled. Scan again before deleting.")?;
+        .ok_or(SOURCE_DISABLED)?;
     if let Some(entry) = entries
         .iter()
         .find(|entry| !is_uuid(&entry.conversation_id))
@@ -225,13 +226,10 @@ pub(crate) fn blocker(job: &Job) -> Option<String> {
         return Some(message.clone());
     }
     match job.provider {
-        Provider::Codex if codex_server_running() => Some(
-            "Codex is running. Quit ChatGPT, the Codex app, and any Codex CLI session, then try again."
-                .into(),
-        ),
-        Provider::Antigravity if job.app_data_dir.is_none() => Some(
-            "Cleanup supports Antigravity data stored under ~/.gemini only.".into(),
-        ),
+        Provider::Codex if codex_server_running() => Some(CODEX_RUNNING.into()),
+        Provider::Antigravity if job.app_data_dir.is_none() => {
+            Some("Cleanup supports Antigravity data stored under ~/.gemini only.".into())
+        }
         _ => None,
     }
 }
@@ -251,7 +249,7 @@ pub(crate) fn context(app: &AppHandle, rules: bool) -> Result<(Context, ScanInfo
 }
 
 #[tauri::command]
-pub async fn plan_cleanup(app: AppHandle, selection: Selection) -> Result<Plan, String> {
+pub async fn plan_cleanup(app: AppHandle, selection: Selection) -> Result<Plan, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let (scan, entries) = app.state::<ScanState>().select(&selection)?;
         let (scope_revision, _) = app.state::<Store>().revisions()?;
@@ -289,7 +287,8 @@ pub async fn plan_cleanup(app: AppHandle, selection: Selection) -> Result<Plan, 
         })
     })
     .await
-    .map_err(|_| "Could not prepare the cleanup.".to_owned())?
+    .map_err(|_| AppError::from("Could not prepare the cleanup."))?
+    .map_err(|error: String| AppError::from(error))
 }
 
 pub(crate) fn total_bytes<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> u64 {
@@ -300,7 +299,7 @@ pub(crate) fn total_bytes<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> u
 
 /// Deletes the conversations of a reviewed manual selection, and nothing else.
 #[tauri::command]
-pub async fn run_cleanup(app: AppHandle, plan_id: u64) -> Result<Report, String> {
+pub async fn run_cleanup(app: AppHandle, plan_id: u64) -> Result<Report, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<ScanState>();
         let guard = state.inner().begin_cleanup()?;
@@ -310,7 +309,8 @@ pub async fn run_cleanup(app: AppHandle, plan_id: u64) -> Result<Report, String>
         run_job(&app, &job, &guard)
     })
     .await
-    .map_err(|_| "The cleanup stopped unexpectedly.".to_owned())?
+    .map_err(|_| AppError::from("The cleanup stopped unexpectedly."))?
+    .map_err(|error: String| AppError::from(error))
 }
 
 /// Runs a prepared cleanup. The guard proves that no scan or other cleanup runs meanwhile.

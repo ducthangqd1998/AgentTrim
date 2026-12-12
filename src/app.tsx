@@ -58,6 +58,7 @@ import logoIcon from "./assets/logo.png";
 import { CoverageList } from "./components/CoverageList";
 import { CleanupHistory } from "./features/history/CleanupHistory";
 import { StorageTrends } from "./features/history/StorageTrends";
+import { Suggestions } from "./features/projects/Suggestions";
 import { SelectOption, Dropdown } from "./components/Dropdown";
 import { ProviderIcon } from "./components/ProviderIcon";
 import {
@@ -150,6 +151,14 @@ export function App() {
   const projectAges = Object.values(projectRules).some(
     (rule) => rule.kind === "maxAge",
   );
+  function openProject(id: Provider, project: string | null) {
+    const found = report?.groups.find(
+      (row) => row.provider === id && row.project === project,
+    );
+    if (!found) return;
+    setView("projects");
+    setGroup(found);
+  }
   async function saveRule(project: string, rule: ProjectRule | null) {
     setSettings(await saveProjectRule(project, rule));
   }
@@ -625,14 +634,7 @@ export function App() {
                     (row) => row.provider === id && row.project === project,
                   )
                 }
-                onOpenProject={(id, project) => {
-                  const found = report?.groups.find(
-                    (row) => row.provider === id && row.project === project,
-                  );
-                  if (!found) return;
-                  setView("projects");
-                  setGroup(found);
-                }}
+                onOpenProject={openProject}
               />
               <CleanupHistory demo={demo} />
             </div>
@@ -926,6 +928,15 @@ export function App() {
                 selected={provider}
                 onSelectProvider={setProvider}
               />
+
+              {desktop && !demo && !report.restored && (
+                <Suggestions
+                  scanId={report.scanId}
+                  busy={scanning ? "Wait for the scan to finish" : null}
+                  onOpenProject={openProject}
+                  onCleaned={(result) => void scan(cleanupNotice(result))}
+                />
+              )}
 
               <section class="table-section" aria-label="Projects">
                 <div class="section-bar">

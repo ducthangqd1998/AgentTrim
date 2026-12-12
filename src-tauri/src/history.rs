@@ -436,7 +436,7 @@ pub struct Change {
     pub bytes: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Growth {
     pub provider: Provider,
@@ -594,6 +594,32 @@ fn now() -> i64 {
         .map_or(0, |time| time.as_secs() as i64)
 }
 
+/// Trends for the last `days` days within the sources enabled now, optionally one provider.
+pub fn trends_for(
+    app: &AppHandle,
+    days: u32,
+    provider: Option<Provider>,
+) -> Result<Trends, String> {
+    let (_, sources) = app.state::<Store>().sources()?;
+    let sources: Vec<Source> = sources
+        .into_iter()
+        .filter(|source| provider.is_none_or(|wanted| wanted == source.provider))
+        .collect();
+    let scopes: Vec<String> = sources.iter().map(scope_key).collect();
+    let providers: Vec<Provider> = sources.iter().map(|source| source.provider).collect();
+    let today = day_of(now());
+    let rows = app
+        .state::<History>()
+        .rows(&scopes, today - i64::from(days) + 1)?;
+    let names: HashMap<String, String> = app
+        .state::<ScanState>()
+        .projects()
+        .into_iter()
+        .map(|project| (project_key(Some(&project)), project))
+        .collect();
+    Ok(trends(&rows, &providers, today, i64::from(days), &names))
+}
+
 /// Daily totals and the largest growth over the last 7 or 30 days, within the current scope.
 #[tauri::command]
 pub async fn get_storage_history(
@@ -605,24 +631,7 @@ pub async fn get_storage_history(
         if !matches!(days, 7 | 30) {
             return Err("Choose 7 or 30 days.".to_owned());
         }
-        let (_, sources) = app.state::<Store>().sources()?;
-        let sources: Vec<Source> = sources
-            .into_iter()
-            .filter(|source| provider.is_none_or(|wanted| wanted == source.provider))
-            .collect();
-        let scopes: Vec<String> = sources.iter().map(scope_key).collect();
-        let providers: Vec<Provider> = sources.iter().map(|source| source.provider).collect();
-        let today = day_of(now());
-        let rows = app
-            .state::<History>()
-            .rows(&scopes, today - i64::from(days) + 1)?;
-        let names: HashMap<String, String> = app
-            .state::<ScanState>()
-            .projects()
-            .into_iter()
-            .map(|project| (project_key(Some(&project)), project))
-            .collect();
-        Ok(trends(&rows, &providers, today, i64::from(days), &names))
+        trends_for(&app, days, provider)
     })
     .await
     .map_err(|_| AppError::from("Could not read storage history."))?

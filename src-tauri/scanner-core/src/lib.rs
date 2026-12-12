@@ -15,7 +15,7 @@ mod walk;
 /// Whether this build can scan. Other platforms report `unsupportedPlatform` per source.
 pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
     Codex,
@@ -66,7 +66,7 @@ pub fn parse_decimal_bytes<'de, D: serde::Deserializer<'de>>(
     text.parse().map_err(serde::de::Error::custom)
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Mapping {
     Recorded,

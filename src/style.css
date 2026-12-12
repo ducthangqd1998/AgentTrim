@@ -2173,3 +2173,47 @@
 .run-backup .muted-caption {
   margin: 0;
 }
+
+/* Suggestions on the overview */
+.suggestions {
+  margin-bottom: 18px;
+}
+.suggestions h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.suggestion-list,
+.suggestion-scopes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.suggestion {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.suggestion-reason {
+  margin: 0 0 6px;
+}
+.suggestion-scopes li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+.suggestion-scopes .muted-caption {
+  margin: 0;
+}
+.suggestion-scopes .pill-btn {
+  margin-left: auto;
+}
+.suggestion-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

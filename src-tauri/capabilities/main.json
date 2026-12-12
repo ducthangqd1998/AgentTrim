@@ -25,6 +25,7 @@
     "allow-clear-storage-history",
     "allow-list-cleanup-runs",
     "allow-reveal-cleanup-backup",
+    "allow-get-recommendations",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-start-dragging",

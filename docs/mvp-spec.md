@@ -70,6 +70,7 @@ Count the logical length of each in-scope regular file path. Assign each entry t
 | `save_retention`, `save_project_rule`, `save_automation` | A provider policy, a project rule, or a schedule | The saved settings, or a typed error. |
 | `run_auto_cleanup` | None | The result of a scheduled run, or nothing when none is due. |
 | `get_storage_history`, `clear_storage_history` | 7 or 30 days and an optional provider; nothing to clear | Daily totals (null for a day with no scan), the change between the first and last complete days, growth by provider and the five fastest-growing projects; clearing deletes only AgentTrim's trend rows. |
+| `get_recommendations` | Snapshot ID | Suggestions with reasons: not changed in 90 days, archived in Codex, the 20 largest, not matched with certainty, and the fastest-growing projects. Each splits into reviewable parts by provider and project and a view-only count by reason; totals count a conversation once. Deletes nothing. |
 | `list_cleanup_runs`, `reveal_cleanup_backup` | The last run ID of the previous page; a run ID | Up to 25 logged cleanups, newest first; opening a run's backup folder after Rust checks it is still one of its own. |
 
 While a cleanup runs, the backend emits `cleanup:progress` events (`done`, `total`, and the current conversation ID). The main window is granted only `event:allow-listen` and `event:allow-unlisten` for them.
@@ -83,6 +84,10 @@ AgentTrim keeps its own SQLite database, `history.sqlite` in its app data folder
 - **Trends.** After a scan is published, each scanned source records one row per project plus a provider total for the UTC calendar day of the scan. A project is stored as a stable 64-bit FNV-1a hash of its path, and unassigned conversations under their own key; the UI matches keys against the current snapshot to show a name. A source's scope (provider, root and exclusions) is hashed the same way, so changing a root or an exclusion starts a new series. A day keeps the latest complete scan; an incomplete one is kept only until a complete one replaces it and never replaces one. A source that could not be scanned records nothing, and failed, cancelled, superseded, restored and sample results record nothing. A day without a scan is reported as missing, never zero. Changes are measured between complete days only.
 - **Cleanup log.** Every cleanup job, manual, rule review or scheduled, is logged once where all of them end, with its trigger, provider, counts of deleted, failed and skipped conversations, logical bytes moved and where its backup went. Failure reasons and provider output are not stored. A folder backup's path stays in Rust: the UI asks to open it by run ID, and Rust opens it only if it is still a real folder named `AgentTrim backup <stamp>` directly inside the app data folder.
 - If the database cannot be opened or written, history is off and scans and cleanups carry on. A cleanup is never repeated because logging it failed.
+
+## Suggestions
+
+Suggestions help choose what to review; they never delete. A suggested conversation is view only when it holds an excluded path, is in a project kept by a rule, has no project while some project is kept, was not matched to its conversation with certainty, has no modification time, changed in the last 24 hours, or has an ID the provider does not accept. Fast-growing projects are shown for context and link to the project. The reviewable part of a suggestion is split by provider and project, the scope of a manual cleanup, and Review asks Rust for a new reviewed plan of just those conversations, which Rust checks again as for any manual cleanup.
 
 ## Filesystem safety and privacy
 

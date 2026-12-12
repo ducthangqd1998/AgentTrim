@@ -203,6 +203,44 @@ export type CleanupRun = {
 };
 export const RUNS_PAGE = 25;
 
+export type SuggestionKind =
+  "old" | "archived" | "largest" | "unmatched" | "growing";
+/** Why a suggested conversation is view only. */
+export type Hold =
+  | "excluded"
+  | "keptProject"
+  | "maybeKept"
+  | "unclearOrigin"
+  | "noDate"
+  | "recent"
+  | "unexpectedId"
+  | "informational";
+/** The reviewable part of a suggestion in one provider and project: a manual cleanup scope. */
+export type SuggestionScope = {
+  provider: Provider;
+  project: string | null;
+  conversationIds: string[];
+  bytes: string;
+};
+export type Suggestion = {
+  kind: SuggestionKind;
+  reason: string;
+  reviewable: SuggestionScope[];
+  count: number;
+  bytes: string;
+  held: Partial<Record<Hold, number>>;
+  heldCount: number;
+  heldBytes: string;
+  projects: [Provider, string | null][];
+};
+export type Recommendations = {
+  scanId: number;
+  suggestions: Suggestion[];
+  /** Reviewable conversations across suggestions, each counted once. */
+  count: number;
+  bytes: string;
+};
+
 export const defaults: Settings = {
   sources: [
     { provider: "codex", root: "~/.codex", enabled: true, exclusions: [] },

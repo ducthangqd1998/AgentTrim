@@ -20,6 +20,7 @@ fn main() {
         "clear_storage_history",
         "list_cleanup_runs",
         "reveal_cleanup_backup",
+        "get_recommendations",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands))
         .expect("Tauri build configuration must be valid");

@@ -4,6 +4,7 @@ mod cleanup;
 mod cleanup_plan;
 mod error;
 mod history;
+mod recommendations;
 mod retention;
 mod scan;
 mod settings;
@@ -12,6 +13,7 @@ use cleanup::{plan_cleanup, run_cleanup};
 use history::{
     clear_storage_history, get_storage_history, list_cleanup_runs, reveal_cleanup_backup,
 };
+use recommendations::get_recommendations;
 use retention::{plan_retention, review_retention, run_auto_cleanup, run_retention};
 use scan::{cancel_scan, get_snapshot, list_entries, start_scan};
 use settings::{
@@ -69,7 +71,8 @@ fn main() -> tauri::Result<()> {
             get_storage_history,
             clear_storage_history,
             list_cleanup_runs,
-            reveal_cleanup_backup
+            reveal_cleanup_backup,
+            get_recommendations
         ])
         .build(tauri::generate_context!())?
         .run(|app, event| {

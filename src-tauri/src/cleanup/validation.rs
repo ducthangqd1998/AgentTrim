@@ -124,7 +124,7 @@ pub(super) fn gone(root: &Path, entry: &Entry, scopes: &[&str]) -> Result<(), St
     Ok(())
 }
 
-pub(super) fn is_uuid(id: &str) -> bool {
+pub(crate) fn is_uuid(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(index, byte)| {
             if matches!(index, 8 | 13 | 18 | 23) {

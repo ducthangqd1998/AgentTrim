@@ -47,6 +47,7 @@ use backup::*;
 use claude::*;
 use codex::*;
 use validation::*;
+pub(crate) use validation::{is_uuid as deletable_id, protected_path};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

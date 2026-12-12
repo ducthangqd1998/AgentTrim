@@ -17,6 +17,7 @@ import type {
   Progress,
   ProjectRule,
   Provider,
+  Recommendations,
   RetentionPlan,
   Schedule,
   Settings,
@@ -128,3 +129,6 @@ export const listCleanupRuns = (before: number | null) =>
 /** Opens a logged run's backup folder after Rust checks it is still one. */
 export const revealCleanupBackup = (runId: number) =>
   call<void>("reveal_cleanup_backup", { runId });
+/** What to review for cleanup in a snapshot, with reasons. Deletes nothing. */
+export const getRecommendations = (scanId: number) =>
+  call<Recommendations>("get_recommendations", { scanId });

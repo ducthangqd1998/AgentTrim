@@ -59,6 +59,7 @@ pub(super) fn folder_name(provider: Provider) -> &'static str {
         Provider::Codex => "codex",
         Provider::Antigravity => "antigravity",
         Provider::Claude => "claude",
+        Provider::Gemini => "gemini",
     }
 }
 

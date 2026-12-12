@@ -21,6 +21,16 @@ pub enum Provider {
     Codex,
     Antigravity,
     Claude,
+    /// Gemini CLI. Read-only: AgentTrim measures it and never deletes from it.
+    Gemini,
+}
+
+impl Provider {
+    /// Whether AgentTrim can delete this provider's conversations. A read-only provider is
+    /// measured only; every cleanup of it is refused in the backend.
+    pub fn can_clean(self) -> bool {
+        !matches!(self, Self::Gemini)
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -107,6 +107,7 @@ pub fn provider_name(provider: Provider) -> &'static str {
         Provider::Codex => "codex",
         Provider::Antigravity => "antigravity",
         Provider::Claude => "claude",
+        Provider::Gemini => "gemini",
     }
 }
 
@@ -115,6 +116,7 @@ fn parse_provider(name: &str) -> Option<Provider> {
         "codex" => Some(Provider::Codex),
         "antigravity" => Some(Provider::Antigravity),
         "claude" => Some(Provider::Claude),
+        "gemini" => Some(Provider::Gemini),
         _ => None,
     }
 }

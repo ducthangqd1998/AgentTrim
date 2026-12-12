@@ -12,7 +12,9 @@
 //! itself. A Claude Code session is moved, transcript first, into the same backup folder, so
 //! putting the files back restores it. Sessions that Claude Code has open are left alone.
 
-use crate::error::{AppError, CODEX_RUNNING, PINS_UNCONFIRMED, SOURCE_DISABLED, SOURCES_CHANGED};
+use crate::error::{
+    AppError, CODEX_RUNNING, PINS_UNCONFIRMED, READ_ONLY, SOURCE_DISABLED, SOURCES_CHANGED,
+};
 use crate::{
     cleanup_plan::{Context, Plans, Stored},
     history::{History, Trigger},
@@ -160,6 +162,10 @@ pub(crate) fn prepare_entries(
         revision,
         started_at: scanned_at,
     } = scan;
+    // Every cleanup, manual, reviewed or scheduled, is prepared here.
+    if !provider.can_clean() {
+        return Err(READ_ONLY.into());
+    }
     if entries.is_empty() {
         return Err("No conversations are selected.".into());
     }
@@ -187,6 +193,7 @@ pub(crate) fn prepare_entries(
         Provider::Codex => (find_codex(&home), None),
         // AgentTrim moves Claude Code sessions itself; no provider tool is involved.
         Provider::Claude => (Ok(PathBuf::new()), None),
+        Provider::Gemini => (Err(READ_ONLY.to_owned()), None),
         Provider::Antigravity => {
             let relative = root
                 .strip_prefix(home.join(".gemini"))
@@ -497,6 +504,12 @@ fn delete_backed_up<'a>(
 
     // 2. Delete through the provider, then confirm the files are gone.
     match job.provider {
+        // Never reached: preparing a job refuses a read-only provider. Kept as a refusal.
+        Provider::Gemini => {
+            for index in ready.drain(..) {
+                fail(index, READ_ONLY.to_owned(), &mut kept);
+            }
+        }
         Provider::Codex => {
             // Deleting a thread also deletes its subagent threads, which need not be in the
             // selection. Every other rollout is backed up first, so whatever Codex removes

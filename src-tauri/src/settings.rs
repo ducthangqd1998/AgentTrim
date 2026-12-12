@@ -173,6 +173,13 @@ impl Store {
                     root: default_claude,
                     exclusions: vec![],
                 },
+                // Read-only and unverified against a real profile: off until the user opts in.
+                SourceSettings {
+                    provider: Provider::Gemini,
+                    enabled: false,
+                    root: home.join(".gemini/tmp"),
+                    exclusions: vec![],
+                },
             ],
             appearance: Appearance {
                 theme: Theme::System,
@@ -406,7 +413,12 @@ fn valid_root(path: &Path, home: &Path) -> bool {
 }
 
 fn validate_sources(sources: &[SourceSettings], home: &Path) -> Result<(), String> {
-    let providers = [Provider::Codex, Provider::Antigravity, Provider::Claude];
+    let providers = [
+        Provider::Codex,
+        Provider::Antigravity,
+        Provider::Claude,
+        Provider::Gemini,
+    ];
     if sources.len() != providers.len()
         || providers
             .iter()
@@ -533,6 +545,9 @@ pub fn save_retention(
     policy: Policy,
 ) -> Result<View, String> {
     policy.validate()?;
+    if !provider.can_clean() {
+        return Err(crate::error::READ_ONLY.into());
+    }
     let mut inner = store.lock()?;
     if inner.read_warning {
         return Err("Review and save a source before changing cleanup rules.".into());
@@ -660,7 +675,7 @@ mod tests {
         let inner = store.lock().unwrap();
         assert!(!inner.read_warning);
         let sources = &inner.settings.sources;
-        assert_eq!(sources.len(), 3);
+        assert_eq!(sources.len(), 4);
         assert_eq!(sources[1].exclusions, [PathBuf::from("brain/x")]);
         assert!(sources[2].provider == Provider::Claude);
         assert_eq!(sources[2].root, home.join(".claude"));
@@ -668,6 +683,45 @@ mod tests {
         assert!(!sources[2].enabled);
         // Settings saved before accent existed default to Blue without triggering a warning.
         assert_eq!(inner.settings.appearance.accent, Accent::Blue);
+    }
+
+    #[test]
+    fn settings_from_before_gemini_gain_it_turned_off_and_still_load() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().canonicalize().unwrap();
+        // Even an existing Gemini CLI folder stays off: the source is read-only and unverified.
+        fs::create_dir_all(home.join(".gemini/tmp")).unwrap();
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        let path = home.join("settings.json");
+        let old = serde_json::json!({
+            "version": 1,
+            "sources": [
+                { "provider": "codex", "root": home.join(".codex"), "enabled": false, "exclusions": [] },
+                { "provider": "antigravity", "root": home.join(".gemini/antigravity"), "enabled": true, "exclusions": [] },
+                { "provider": "claude", "root": home.join(".claude"), "enabled": false, "exclusions": [] },
+            ],
+            "appearance": { "theme": "dark", "transparency": false },
+            "retention": { "claude": { "maxAgeDays": 30, "maxMib": null } },
+        });
+        fs::write(&path, old.to_string()).unwrap();
+        let store = Store::new(path, home.clone());
+        {
+            let inner = store.lock().unwrap();
+            assert!(!inner.read_warning);
+            let gemini = inner.settings.sources.last().unwrap();
+            assert_eq!(gemini.provider, Provider::Gemini);
+            assert_eq!(gemini.root, home.join(".gemini/tmp"));
+            assert!(!gemini.enabled);
+            // Its folder sits beside Antigravity's, so both can be on together.
+            let mut both = inner.settings.sources.clone();
+            both[3].enabled = true;
+            assert!(validate_sources(&both, &home).is_ok());
+        }
+        assert_eq!(
+            store.policy(Provider::Claude).unwrap().max_age_days,
+            Some(30)
+        );
+        assert!(!Provider::Gemini.can_clean());
     }
 
     #[test]
@@ -752,6 +806,7 @@ mod tests {
                 source(Provider::Codex, "/home/me/.codex", true),
                 source(Provider::Antigravity, "/home/me/.gemini/antigravity", true),
                 source(Provider::Claude, claude_root, enabled),
+                source(Provider::Gemini, "/home/me/.gemini/tmp", true),
             ]
         };
         assert!(validate_sources(&sources("/home/me/.claude", true), home).is_ok());

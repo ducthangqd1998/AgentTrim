@@ -53,6 +53,8 @@ pub enum Hold {
     Recent,
     /// Its ID is not one a provider accepts for deletion.
     UnexpectedId,
+    /// AgentTrim only measures this provider.
+    ReadOnly,
     /// Shown for context only, such as a fast-growing project.
     Informational,
 }
@@ -108,6 +110,9 @@ pub struct Input<'a> {
 }
 
 fn hold(entry: &Entry, input: &Input) -> Option<Hold> {
+    if !entry.provider.can_clean() {
+        return Some(Hold::ReadOnly);
+    }
     let exclusions = input
         .exclusions
         .get(&entry.provider)

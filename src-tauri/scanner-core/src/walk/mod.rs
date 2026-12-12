@@ -18,6 +18,7 @@ use std::{
 mod antigravity;
 mod claude;
 mod codex;
+mod gemini;
 #[cfg(test)]
 mod tests;
 
@@ -112,6 +113,7 @@ pub(crate) fn scan_with(
                 Provider::Codex => reader.codex(&root)?,
                 Provider::Antigravity => reader.antigravity(&root)?,
                 Provider::Claude => reader.claude(&root)?,
+                Provider::Gemini => reader.gemini(&root)?,
             },
             Err(code) => {
                 reader.issue(code);

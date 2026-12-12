@@ -105,6 +105,7 @@ pub(super) fn moved(provider: Provider, relative: &str) -> bool {
         Provider::Codex => false,
         Provider::Antigravity => in_scope(relative, "brain"),
         Provider::Claude => true,
+        Provider::Gemini => false,
     }
 }
 

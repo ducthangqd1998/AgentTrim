@@ -11,6 +11,7 @@ use serde::Serialize;
 pub const PLAN_EXPIRED: &str = "This review is no longer current. Review the cleanup again.";
 pub const PINS_UNCONFIRMED: &str =
     "This review includes pinned conversations. Confirm them, then review the cleanup again.";
+pub const READ_ONLY: &str = "AgentTrim only measures this provider; it never deletes from it.";
 pub const SNAPSHOT_REPLACED: &str = "This snapshot has been replaced. Scan again.";
 pub const SNAPSHOT_RESTORED: &str =
     "These results are from an earlier session. Scan again before deleting.";

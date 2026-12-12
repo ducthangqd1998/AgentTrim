@@ -306,8 +306,10 @@ pub async fn run_auto_cleanup(app: AppHandle) -> Result<Option<AutoReport>, AppE
         let projects = store.project_rules()?;
         // A project's own age applies under any provider, so then every source has a rule.
         let any_project = deletes_by_itself(&projects);
+        // A read-only provider is never scanned or cleaned by a schedule.
         let ruled: Vec<(Source, Policy)> = sources
             .into_iter()
+            .filter(|source| source.provider.can_clean())
             .filter_map(|source| {
                 let policy = policies.get(&source.provider).cloned().unwrap_or_default();
                 (policy.is_active() || any_project).then_some((source, policy))

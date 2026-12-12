@@ -416,6 +416,30 @@ fn scan_source(provider: Provider, root: &Path, exclusions: &[&str]) -> Vec<Entr
     .entries
 }
 
+#[test]
+fn a_read_only_provider_is_never_cleaned_even_with_a_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let relative = "0123456789abcdef/chats/session-a.json".to_owned();
+    write(&root.join(&relative), b"{}");
+    let staging = tempfile::tempdir().unwrap();
+    let mut job = test_job(
+        Provider::Gemini,
+        &root,
+        vec![entry(
+            Provider::Gemini,
+            "session-a",
+            std::slice::from_ref(&relative),
+        )],
+        &[],
+    );
+    job.tool = Ok(PathBuf::from("/bin/true"));
+    let outcome = delete_backed_up(&job, staging.path(), &mut |_, _, _| {}).unwrap();
+    assert!(outcome.done.is_empty());
+    assert_eq!(outcome.failed[0].reason, crate::error::READ_ONLY);
+    assert!(root.join(&relative).is_file());
+}
+
 /// S01: a folder that holds an excluded path is never moved, for every provider whose
 /// cleanup moves folders. A sibling whose name only starts like the exclusion is not
 /// protected.

@@ -65,3 +65,72 @@ To verify, in a disposable `CODEX_HOME` with synthetic prompts:
 4. If a parent link is found in rollout metadata, add it to the scanner and show descendants in the review; until then keep the safety net above.
 
 AgentTrim's product hypothesis remains an inventory of where local storage goes. Try the [screen walkthroughs](ux.md) with compressed rollouts, Antigravity conversations that use several storage locations, and rows with incomplete project metadata.
+
+## Candidate providers (P01)
+
+Researched 2026-12-13 from public documentation and community reports only. No candidate was installed, and no personal profile was read. "Verified" below would mean a disposable test profile produced the layout on a recorded version; no candidate has reached that yet. Reading a layout says nothing about whether deleting from it is safe: every candidate stays read-only until its own deletion experiment passes.
+
+### Gemini CLI
+
+| Field | Finding |
+| --- | --- |
+| Status | **Evidence missing.** Layout from the official docs plus one third-party page; no test profile run. |
+| Version / OS | Not stated by either source. Third-party page dated 2025-12-17. |
+| Root | `~/.gemini/tmp/` (official: sessions are in `~/.gemini/tmp/<project_hash>/chats/`). Must not overlap the Antigravity root `~/.gemini/antigravity`. |
+| File types | One JSON file per session (official). Name pattern `session-<YYYY-MM-DD>T<HH-MM>-<short id>.json` (third-party only). Per-project `logs.json` of user input (third-party only). |
+| Minimal metadata | Third-party only: `sessionId` (UUID), `projectHash`, `startTime`, `lastUpdated`, `messages`. AgentTrim would need only the ID and times; message content must not be read. |
+| ID | Session UUID used by `--resume <id>` (official). Whether the file name carries the full UUID is not stated, so an adapter must read the ID from a bounded header or fall back to the file name. |
+| Project | `<project_hash>` is "based on your project's root directory" (official); SHA-256 of the path (third-party). It cannot be reversed, so sessions stay Unassigned, grouped by hash, unless a verified record of the path exists. |
+| Skip | `logs.json` (input history, conversation content), checkpoints, anything outside `chats/`. |
+| Deletion | Provider operations exist: `gemini --delete-session <index or id>`, `x` in the `/resume` browser; deleting also removes plans, task trackers, tool outputs and activity logs (official). Built-in retention: 30 days by default via `general.sessionRetention` (official). Not tested. |
+| Sources | [Session management](https://geminicli.com/docs/cli/session-management/) · [raw doc](https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/cli/session-management.md) · [Third-party file notes](https://lin-guanguo.github.io/llm-memory-research/agent-cli/gemini-session-files/) |
+
+### GitHub Copilot CLI
+
+| Field | Finding |
+| --- | --- |
+| Status | **Evidence missing.** Official docs describe the location; no test profile run. |
+| Version / OS | Not recorded. |
+| Root | `~/.copilot/session-state/`, one folder per session ID (official). Sessions started in an IDE use IDE storage instead. |
+| File types | Per-session folder with checkpoint snapshots (official SDK docs); `events.jsonl` per session (third-party). A local SQLite "session store" indexes sessions (official). |
+| ID | Folder name (session ID). |
+| Skip | The session store database (an index, rebuilt by `/chronicle reindex`). |
+| Deletion | Deleting a session folder removes it locally; sessions sync to the GitHub account by default and deleting may ask about the cloud copy (official). A file-level delete would leave the index stale until reindexed. Not tested. |
+| Sources | [Session data](https://docs.github.com/en/copilot/concepts/agents/copilot-cli/chronicle) · [Config directory](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference) · [Session persistence](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/session-persistence) |
+
+### OpenCode
+
+| Field | Finding |
+| --- | --- |
+| Status | **Evidence missing.** Sources conflict on the format. |
+| Root | `~/.local/share/opencode/` on macOS and Linux (official troubleshooting docs); may be moved by environment variables (community). |
+| File types | Conflicting: JSON files for sessions, messages and parts under `storage/` (community forum, GitHub issue) versus a SQLite database `opencode.db` (other community sources). Which one a given version uses is unknown. |
+| ID, metadata, skip | Not established. |
+| Deletion | Not established. |
+| Sources | [Troubleshooting](https://opencode.ai/v1/docs/troubleshooting.md) · [Forum summary](https://forums.basehub.com/anomalyco/opencode/15) · [Issue 22110](https://github.com/anomalyco/opencode/issues/22110) |
+
+### Cursor
+
+| Field | Finding |
+| --- | --- |
+| Status | **Evidence missing.** No official documentation; community reports only. |
+| Root | `Cursor/User/workspaceStorage/<hash>/state.vscdb` per workspace and `Cursor/User/globalStorage/state.vscdb` (community; under `~/Library/Application Support` on macOS, `~/.config` on Linux, `%APPDATA%` on Windows). |
+| File types | SQLite key-value databases shared with editor state; reports disagree on which one holds chat content. |
+| ID, metadata | Conversations are rows inside shared databases, not files: their size cannot be measured from file metadata. |
+| Deletion | Deleting the global database is reported to break chat loading. No per-conversation file to remove. |
+| Sources | [Forum: deleting global state.vscdb](https://forum.cursor.com/t/deleting-global-state-vscdb-causes-infinite-loading-chat-in-projects-history-not-recoverable-without-corrupted-backup/153220) · [Forum: chat recovery](https://forum.cursor.com/t/ai-chat-recovering/149669) · [cursor-helper README](https://docs.rs/crate/cursor-helper/0.2.2/source/README.md) |
+
+### Windsurf
+
+| Field | Finding |
+| --- | --- |
+| Status | **Evidence missing.** |
+| Root | `~/.codeium/windsurf/cascade` (official troubleshooting page, which warns that deleting it removes conversation history and local settings). A third-party page names a different macOS path. |
+| File types | `.pb` files, reported as not human-readable and possibly encrypted (user reports). |
+| ID, metadata | Not established; the format may not expose an ID or project. |
+| Deletion | Not established. Users report automatic pruning after about 20 conversations. |
+| Sources | [Troubleshooting](https://docs.windsurf.com/troubleshooting/) · [Feature request on limits](https://windsurf.canny.io/feature-requests/p/title-remove-20-conversation-limit-or-provide-conversation-export-recovery-api) |
+
+### Choice for P02
+
+**Gemini CLI.** It has one file per session in a documented folder, so storage can be measured from file metadata with a synthetic fixture that anyone can rebuild, and its root sits beside the existing Antigravity support. The adapter is read-only and off by default; it counts files, groups by project hash as Unassigned, and never reads message content. The fixture follows the documented layout and is not yet checked against a real profile: until a disposable profile on a recorded version matches it, the UI labels the source as unverified. Copilot CLI is the next candidate; Cursor and Windsurf store conversations in shared or opaque databases and do not fit file-based measurement.

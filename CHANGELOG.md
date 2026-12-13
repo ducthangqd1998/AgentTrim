@@ -6,6 +6,8 @@ All notable changes to AgentTrim are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
 ### Added
 
 - **Storage history.** A local SQLite database in the app data folder records

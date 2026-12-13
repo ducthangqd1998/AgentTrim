@@ -38,3 +38,50 @@ Add variants for missing roots, empty or oversized headers, matching timestamps,
 - Use a small fixture for correctness. A proposed 10,000-file fixture provides a first performance baseline. Record elapsed time, peak RSS, time to first progress, cancel latency, hardware, and filesystem before setting performance targets.
 - In the final integration pass, compare all views against the fixture, confirm provider data is intact, and review Tauri capabilities and CSP. If a provider layout differs, narrow the support claim or disable the affected adapter for that combination.
 - Run the build and fixture checks documented in the [README](../README.md#development-preview). Profile-based provider validation is still pending. Review results per OS before expanding support claims.
+
+## Pagination cost
+
+Measured on 2026-12-13 on an Apple M1 Pro with 16 GiB of memory, macOS 26 (Darwin 25.6), release build. Rerun with:
+
+```sh
+cargo test --release --manifest-path src-tauri/Cargo.toml --bin agenttrim -- --ignored --nocapture pagination_cost
+```
+
+The fixture is generated in memory (`scan::tests::synthetic`): half the entries in one large group, the rest spread over 500 small groups, with seven sizes and thirteen dates repeated, so the sort falls back to ID and path. Each time is the mean of 20 calls to `scan::page`, which runs while `list_entries` holds the snapshot mutex, so the mutex hold time is the same figure.
+
+| Snapshot | Group | Rows | First page | Last page |
+| --- | --- | ---: | ---: | ---: |
+| 10,000 entries | large | 5,000 | 0.32 ms | 0.34 ms |
+| 10,000 entries | small | 20 | 0.015 ms | 0.015 ms |
+| 100,000 entries | large | 50,000 | 10.1 ms | 12.4 ms |
+| 100,000 entries | small | 200 | 0.28 ms | 0.25 ms |
+
+Extra memory per call is one pointer per matching entry (about 400 KB for 50,000 rows) plus the 100 cloned rows of the page. `scan::tests::pages_are_stable_complete_and_bounded` checks that pages hold at most 100 rows, never repeat or skip an entry, keep their order across calls, and that an offset past the end returns an empty last page.
+
+**Decision.** Keep the current approach. The scanner stops at 100,000 entries per source, and the worst case above stays near 12 ms, below what a user notices when opening a project. An immutable `Arc` snapshot or per-group index would add invalidation on every snapshot change for no visible gain. Revisit if a profile on slower hardware shows pages above 50 ms.
+
+## Restore experiment
+
+There is no Restore button. This experiment checks whether a cleanup could be undone from its backup, starting with Claude Code. It runs on fake data in temporary folders: `cargo test --manifest-path src-tauri/Cargo.toml restore_experiment` (`src-tauri/src/cleanup/restore_experiment.rs`).
+
+**Procedure under test.** Copy every file of the backup's `claude/` folder back to the same relative path under the source root, only if the root still has a `projects` folder, every path the cleanup removed is in the backup, and no target exists. On a failure part-way, remove the files and empty folders written so far. The backup is never changed.
+
+**Repeatable steps.** Build a Claude Code root with one session (transcript, a subagent transcript, a tool result and file history) plus another session and project memory. Record a manifest of every file (relative path, size, content hash). Scan it with the real scanner, run the real Claude Code cleanup steps on the session into a staging folder, restore, and compare.
+
+| Check | Result |
+| --- | --- |
+| Manifest after restore equals the manifest before cleanup (transcript, subagent, tool result, file history) | Pass |
+| The other session and memory are untouched by cleanup and restore | Pass |
+| AgentTrim's scanner reads the restored session with the same ID, project, size and paths | Pass |
+| A target that exists again (for example a newer transcript with the same ID) is never overwritten; nothing is restored | Pass |
+| A backup missing one of the removed paths restores nothing | Pass |
+| A root without `projects` (changed or wrong root) restores nothing | Pass |
+| A write failure part-way removes the files and folders written; the backup is unchanged | Pass (Unix; uses folder permissions) |
+
+| OS / provider | Claude Code | Codex | Antigravity |
+| --- | --- | --- | --- |
+| macOS 26 (Apple silicon) | Files: verified by the tests above. Claude Code itself resuming the restored session: not verified. | Not verified. Codex also removes its thread index entry; putting rollouts back may not make the thread list again (see [Codex thread deletion scope](research.md#codex-thread-deletion-scope)). | Not verified. `agy conversations clean` may remove more than the files backed up. |
+| Windows | Not run | Not run | Not run |
+| Linux | Not run | Not run | Not run |
+
+Until a combination is verified end to end, including the provider opening the restored conversation, the app only says where the backup is (History > Cleanup history).

@@ -1,5 +1,6 @@
 import { render } from "preact";
-import { App, applyAppearance, savedAppearance } from "./app";
+import { App } from "./app";
+import { applyAppearance, savedAppearance } from "./hooks/useAppearance";
 import { desktop, platform } from "./inventory";
 import "./ui-kit.css";
 import "./style.css";

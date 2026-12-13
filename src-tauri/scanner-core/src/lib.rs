@@ -15,12 +15,22 @@ mod walk;
 /// Whether this build can scan. Other platforms report `unsupportedPlatform` per source.
 pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos", windows));
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
     Codex,
     Antigravity,
     Claude,
+    /// Gemini CLI. Read-only: AgentTrim measures it and never deletes from it.
+    Gemini,
+}
+
+impl Provider {
+    /// Whether AgentTrim can delete this provider's conversations. A read-only provider is
+    /// measured only; every cleanup of it is refused in the backend.
+    pub fn can_clean(self) -> bool {
+        !matches!(self, Self::Gemini)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -66,7 +76,7 @@ pub fn parse_decimal_bytes<'de, D: serde::Deserializer<'de>>(
     text.parse().map_err(serde::de::Error::custom)
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Mapping {
     Recorded,

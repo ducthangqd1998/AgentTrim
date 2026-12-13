@@ -244,6 +244,9 @@
 .dot.antigravity {
   background: var(--antigravity);
 }
+.dot.gemini {
+  background: var(--gemini);
+}
 .dot.claude {
   background: var(--claude);
 }
@@ -514,6 +517,9 @@
 }
 .provider-bg-antigravity {
   background: var(--antigravity);
+}
+.provider-bg-gemini {
+  background: var(--gemini);
 }
 .provider-bg-claude {
   background: var(--claude);
@@ -2052,4 +2058,231 @@
 }
 :root[data-platform="windows"] .sheet {
   border-radius: 8px;
+}
+
+/* History: storage trends and cleanup log */
+.history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.history-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.history-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.history-change {
+  margin: 0;
+  font-size: var(--fs-base);
+}
+.history-chart {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 96px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--line);
+}
+.history-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+.history-bar.partial {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--accent) 0 3px,
+    var(--accent-soft) 3px 6px
+  );
+}
+.history-bar.missing {
+  height: 2px;
+  background: var(--track);
+}
+.history-table summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--secondary);
+}
+.history-table table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.history-table th,
+.history-table td {
+  padding: 3px 4px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+}
+.history-growth h3 {
+  margin: 4px 0 6px;
+  font-size: var(--fs-sm);
+  color: var(--secondary);
+}
+.history-growth ul,
+.run-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.history-growth li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.history-growth li .muted-caption {
+  margin: 0;
+}
+.history-delta {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.run-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.run-row:last-child {
+  border-bottom: 0;
+}
+.run-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.run-counts {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.run-backup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.run-backup .muted-caption {
+  margin: 0;
+}
+
+/* Suggestions on the overview */
+.suggestions {
+  margin-bottom: 18px;
+}
+.suggestions h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.suggestion-list,
+.suggestion-scopes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.suggestion {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.suggestion-reason {
+  margin: 0 0 6px;
+}
+.suggestion-scopes li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+.suggestion-scopes .muted-caption {
+  margin: 0;
+}
+.suggestion-scopes .pill-btn {
+  margin-left: auto;
+}
+.suggestion-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Pins */
+.pin-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-sm);
+  color: var(--secondary);
+}
+.entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 0 40px;
+}
+.entry-actions .muted-caption {
+  margin: 0;
+}
+.sheet-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-weight: 600;
+}
+
+/* Cleanup simulator */
+.simulator {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.simulator-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.simulator-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--secondary);
+}
+.simulator-field input {
+  width: 120px;
+}
+.simulator-field input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.simulator-result p {
+  margin: 0 0 4px;
+}
+.simulator-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.warning-text {
+  color: var(--warning);
 }

@@ -13,6 +13,7 @@ name = "agenttrim"
 version = "0.2.0"
 dependencies = [
  "agenttrim-scanner",
+ "rusqlite",
  "serde",
  "serde_json",
  "sysinfo",

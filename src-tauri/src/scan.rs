@@ -1,4 +1,8 @@
-use crate::settings::Store;
+use crate::{
+    cleanup_plan::Plans,
+    history::{self, History, SourceTotals},
+    settings::Store,
+};
 use agenttrim_scanner::{Cancelled, Coverage, Entry, Inventory, Provider, Source, decimal_bytes};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,7 +48,10 @@ pub struct Selection {
     pub conversation_ids: Option<Vec<String>>,
 }
 
-const RESTORED: &str = "These results are from an earlier session. Scan again before deleting.";
+use crate::error::{
+    AppError, CLEANUP_RUNNING, SCAN_ALREADY_RUNNING, SCAN_RUNNING, SNAPSHOT_REPLACED,
+    SNAPSHOT_RESTORED as RESTORED, WAIT_FOR_CLEANUP,
+};
 
 impl ScanState {
     /// Shows the snapshot saved at `cache` by an earlier session, if it was taken with these
@@ -71,7 +78,7 @@ impl ScanState {
             .snapshot
             .as_ref()
             .filter(|snapshot| snapshot.summary.scan_id == selection.scan_id)
-            .ok_or("This snapshot has been replaced. Scan again, then select again.")?;
+            .ok_or(SNAPSHOT_REPLACED)?;
         if snapshot.summary.restored {
             return Err(RESTORED.into());
         }
@@ -105,7 +112,7 @@ impl ScanState {
             .snapshot
             .as_ref()
             .filter(|snapshot| snapshot.summary.scan_id == scan_id)
-            .ok_or("This snapshot has been replaced. Scan again.")?;
+            .ok_or(SNAPSHOT_REPLACED)?;
         if snapshot.summary.restored {
             return Err(RESTORED.into());
         }
@@ -118,17 +125,18 @@ impl ScanState {
         Ok((snapshot.info(), entries))
     }
 
-    /// Marks a cleanup as running, so no scan starts until `end_cleanup`.
-    pub fn begin_cleanup(&self) -> Result<(), String> {
+    /// Marks a cleanup as running, so no scan starts until the guard is dropped, however the
+    /// cleanup ends: an early return, an error or a panic.
+    pub fn begin_cleanup(&self) -> Result<CleanupGuard<'_>, String> {
         let mut inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
         if inner.running.is_some() {
-            return Err("Wait for the scan to finish.".into());
+            return Err(SCAN_RUNNING.into());
         }
         if inner.cleaning {
-            return Err("A cleanup is already running.".into());
+            return Err(CLEANUP_RUNNING.into());
         }
         inner.cleaning = true;
-        Ok(())
+        Ok(CleanupGuard(self))
     }
 
     /// Whether a scan or a cleanup is running.
@@ -138,10 +146,45 @@ impl ScanState {
             .map_or(true, |inner| inner.running.is_some() || inner.cleaning)
     }
 
-    pub fn end_cleanup(&self) {
-        if let Ok(mut inner) = self.0.lock() {
-            inner.cleaning = false;
+    /// The current snapshot's scan ID and scan info, if it may be cleaned from.
+    /// Whether the given snapshot, saved or new, has this conversation.
+    pub fn contains(&self, scan_id: u64, provider: Provider, id: &str) -> Result<bool, String> {
+        let inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
+        Ok(inner
+            .snapshot
+            .as_ref()
+            .filter(|snapshot| snapshot.summary.scan_id == scan_id)
+            .is_some_and(|snapshot| {
+                snapshot
+                    .entries
+                    .iter()
+                    .any(|entry| entry.provider == provider && entry.conversation_id == id)
+            }))
+    }
+
+    /// Every project path in the current snapshot.
+    pub fn projects(&self) -> Vec<String> {
+        let Ok(inner) = self.0.lock() else {
+            return Vec::new();
+        };
+        let mut projects: Vec<String> = inner
+            .snapshot
+            .iter()
+            .flat_map(|snapshot| snapshot.entries.iter())
+            .filter_map(|entry| entry.project.clone())
+            .collect();
+        projects.sort();
+        projects.dedup();
+        projects
+    }
+
+    pub fn current(&self) -> Result<(u64, ScanInfo), String> {
+        let inner = self.0.lock().map_err(|_| "Scan state is unavailable.")?;
+        let snapshot = inner.snapshot.as_ref().ok_or(SNAPSHOT_REPLACED)?;
+        if snapshot.summary.restored {
+            return Err(RESTORED.into());
         }
+        Ok((snapshot.summary.scan_id, snapshot.info()))
     }
 
     pub fn stop(&self) {
@@ -151,6 +194,65 @@ impl ScanState {
             job.cancel.store(true, Ordering::Relaxed);
         }
     }
+}
+
+/// Held while a cleanup changes provider storage. Dropping it lets scans start again.
+#[must_use]
+pub struct CleanupGuard<'a>(&'a ScanState);
+
+impl Drop for CleanupGuard<'_> {
+    fn drop(&mut self) {
+        // A poisoned lock still holds the flag; clear it so later scans are not refused.
+        let mut inner = match self.0.0.lock() {
+            Ok(inner) => inner,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        inner.cleaning = false;
+    }
+}
+
+/// Issue codes that describe labels or deliberately skipped paths, not missing bytes.
+const INFORMATIONAL: [&str; 3] = [
+    "unavailableProjectMetadata",
+    "skippedSensitiveName",
+    "skippedLinkOrMount",
+];
+
+/// Why a source's scan result is incomplete, or `None` when it counted every byte it could
+/// see. A code AgentTrim does not know counts as incomplete.
+pub fn incomplete(coverage: &Coverage) -> Option<String> {
+    if !coverage.recognized {
+        return Some("Its storage could not be scanned.".into());
+    }
+    let missing: Vec<&str> = coverage
+        .issues
+        .keys()
+        .map(String::as_str)
+        .filter(|code| !INFORMATIONAL.contains(code))
+        .collect();
+    if missing.is_empty() {
+        return None;
+    }
+    let reasons: Vec<&str> = missing
+        .iter()
+        .map(|code| match *code {
+            "entryLimit" => "the scan reached its file limit",
+            "depthLimit" => "some folders are nested too deeply",
+            "permissionDenied" | "ioError" | "missingPath" => "some files could not be read",
+            "unsafeOrUnsupportedRoot" | "unsupportedLayout" | "unsupportedPlatform" => {
+                "its folder could not be read safely"
+            }
+            "skippedSpecialFile" => "some special files were skipped",
+            _ => "the scan reported an unexpected issue",
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    Some(format!(
+        "Its scan is incomplete: {} ({}).",
+        reasons.join("; "),
+        missing.join(", ")
+    ))
 }
 
 #[derive(Clone, Serialize)]
@@ -221,18 +323,10 @@ impl Snapshot {
             group.count += 1;
             group.modified_at = group.modified_at.max(entry.modified_at);
         }
-        // Informational codes describe labels or deliberately skipped paths, not missing bytes.
-        let partial = inventory.sources.iter().any(|source| {
-            !source.recognized
-                || source.issues.keys().any(|code| {
-                    !matches!(
-                        code.as_str(),
-                        "unavailableProjectMetadata"
-                            | "skippedSensitiveName"
-                            | "skippedLinkOrMount"
-                    )
-                })
-        });
+        let partial = inventory
+            .sources
+            .iter()
+            .any(|source| incomplete(source).is_some());
         let summary = Summary {
             scan_id,
             scope_revision,
@@ -286,7 +380,7 @@ pub enum Outcome {
 }
 
 #[tauri::command]
-pub fn start_scan(app: AppHandle, on_progress: Channel<Progress>) -> Result<u64, String> {
+pub fn start_scan(app: AppHandle, on_progress: Channel<Progress>) -> Result<u64, AppError> {
     let (revision, sources) = app.state::<Store>().sources()?;
     if sources.is_empty() {
         return Err("Enable a source in Settings before scanning.".into());
@@ -294,10 +388,10 @@ pub fn start_scan(app: AppHandle, on_progress: Channel<Progress>) -> Result<u64,
     let state = app.state::<ScanState>();
     let mut inner = state.0.lock().map_err(|_| "Scan state is unavailable.")?;
     if inner.running.is_some() {
-        return Err("A scan is already running.".into());
+        return Err(SCAN_ALREADY_RUNNING.into());
     }
     if inner.cleaning {
-        return Err("Wait for the cleanup to finish.".into());
+        return Err(WAIT_FOR_CLEANUP.into());
     }
     inner.next_id += 1;
     let id = inner.next_id;
@@ -372,6 +466,8 @@ fn finish(
             entries: next.entries.clone(),
             sources: next.summary.sources.clone(),
         });
+        let totals = history_totals(scope, &coverage, &next.entries);
+        let scanned_at = next.summary.finished_at as i64;
         let mut cache = None;
         let published = app.state::<Store>().if_current(revision, || {
             state
@@ -383,6 +479,12 @@ fn finish(
                 })
                 .is_ok()
         });
+        if matches!(published, Ok(Some(true))) {
+            // Reviews of the replaced snapshot must not run against the new one.
+            app.state::<Plans>().clear();
+            // History is a convenience: a failed write never fails the scan.
+            let _ = app.state::<History>().record_scan(scanned_at, &totals);
+        }
         if let (Ok(Some(true)), Some(path), Ok(data)) = (&published, cache, saved) {
             // A missing cache only means the next launch starts empty.
             let _ = write_cache(&path, &data);
@@ -404,6 +506,40 @@ fn finish(
 /// Bumped when the saved snapshot format changes.
 const CACHE_VERSION: u32 = 1;
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Per source of the scan: its scope key, whether it counted everything, and its totals by
+/// project. Only numbers and hashed keys reach the history database.
+fn history_totals(scope: &[Scope], coverage: &[Coverage], entries: &[Entry]) -> Vec<SourceTotals> {
+    scope
+        .iter()
+        .filter_map(|source| {
+            let coverage = coverage
+                .iter()
+                .find(|coverage| coverage.provider == source.provider)?;
+            if !coverage.recognized {
+                return None;
+            }
+            let mut projects = BTreeMap::<Option<String>, (usize, u64)>::new();
+            for entry in entries
+                .iter()
+                .filter(|entry| entry.provider == source.provider)
+            {
+                let slot = projects.entry(entry.project.clone()).or_default();
+                slot.0 += 1;
+                slot.1 = slot.1.saturating_add(entry.bytes);
+            }
+            Some(SourceTotals {
+                provider: source.provider,
+                scope: history::scope_key_of(source.provider, &source.root, &source.exclusions),
+                complete: incomplete(coverage).is_none(),
+                projects: projects
+                    .into_iter()
+                    .map(|(project, (count, bytes))| (project, count, bytes))
+                    .collect(),
+            })
+        })
+        .collect()
+}
 
 /// One scanned source, to tell whether a saved snapshot covers what is scanned now.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -489,7 +625,7 @@ pub fn get_snapshot(state: State<'_, ScanState>) -> Result<Option<Summary>, Stri
         .map(|snapshot| snapshot.summary.clone()))
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Sort {
     Size,
@@ -499,23 +635,54 @@ pub enum Sort {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Query {
-    scan_id: u64,
-    provider: Provider,
-    project: Option<String>,
-    sort: Sort,
-    offset: usize,
+    pub scan_id: u64,
+    pub provider: Provider,
+    pub project: Option<String>,
+    pub sort: Sort,
+    pub offset: usize,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
-    entries: Vec<Entry>,
-    next_offset: Option<usize>,
-    total: usize,
+    pub entries: Vec<Entry>,
+    pub next_offset: Option<usize>,
+    pub total: usize,
+}
+
+/// Rows per page of `list_entries`.
+pub const PAGE_SIZE: usize = 100;
+
+/// One page of a group's entries, sorted with a total order: size or date, then ID, then
+/// paths, so pages never repeat or skip an entry.
+pub fn page(entries: &[Entry], query: &Query) -> Page {
+    let mut matching: Vec<&Entry> = entries
+        .iter()
+        .filter(|entry| entry.provider == query.provider && entry.project == query.project)
+        .collect();
+    matching.sort_unstable_by(|left, right| {
+        match query.sort {
+            Sort::Size => right.bytes.cmp(&left.bytes),
+            Sort::Modified => right.modified_at.cmp(&left.modified_at),
+        }
+        .then_with(|| left.conversation_id.cmp(&right.conversation_id))
+        .then_with(|| left.paths.cmp(&right.paths))
+    });
+    let total = matching.len();
+    let offset = query.offset.min(total);
+    let end = offset.saturating_add(PAGE_SIZE).min(total);
+    Page {
+        entries: matching[offset..end]
+            .iter()
+            .map(|entry| (*entry).clone())
+            .collect(),
+        next_offset: (end < total).then_some(end),
+        total,
+    }
 }
 
 #[tauri::command]
-pub async fn list_entries(app: AppHandle, query: Query) -> Result<Page, String> {
+pub async fn list_entries(app: AppHandle, query: Query) -> Result<Page, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<ScanState>();
         let inner = state.0.lock().map_err(|_| "Scan state is unavailable.")?;
@@ -523,34 +690,11 @@ pub async fn list_entries(app: AppHandle, query: Query) -> Result<Page, String> 
             .snapshot
             .as_ref()
             .filter(|snapshot| snapshot.summary.scan_id == query.scan_id)
-            .ok_or("This snapshot has been replaced. Open its project again.")?;
-        let mut entries: Vec<_> = snapshot
-            .entries
-            .iter()
-            .filter(|entry| entry.provider == query.provider && entry.project == query.project)
-            .collect();
-        entries.sort_unstable_by(|left, right| {
-            match query.sort {
-                Sort::Size => right.bytes.cmp(&left.bytes),
-                Sort::Modified => right.modified_at.cmp(&left.modified_at),
-            }
-            .then_with(|| left.conversation_id.cmp(&right.conversation_id))
-            .then_with(|| left.paths.cmp(&right.paths))
-        });
-        let total = entries.len();
-        let offset = query.offset.min(total);
-        let end = (offset + 100).min(total);
-        Ok(Page {
-            entries: entries[offset..end]
-                .iter()
-                .map(|entry| (*entry).clone())
-                .collect(),
-            next_offset: (end < total).then_some(end),
-            total,
-        })
+            .ok_or(SNAPSHOT_REPLACED)?;
+        Ok(page(&snapshot.entries, &query))
     })
     .await
-    .map_err(|_| "Could not read the snapshot page.".to_owned())?
+    .map_err(|_| AppError::from("Could not read the snapshot page."))?
 }
 
 #[cfg(test)]
@@ -564,6 +708,57 @@ mod tests {
             root: PathBuf::from(root),
             exclusions: vec![],
         }
+    }
+
+    #[test]
+    fn history_totals_group_by_project_and_mark_incomplete_sources() {
+        let entry = |provider, project: Option<&str>, bytes| Entry {
+            provider,
+            conversation_id: "x".into(),
+            project: project.map(str::to_owned),
+            bytes,
+            modified_at: None,
+            paths: vec![],
+            archived: None,
+            mapping: Mapping::Recorded,
+        };
+        let scope = |provider| Scope {
+            provider,
+            root: PathBuf::from("/data"),
+            exclusions: vec![],
+        };
+        let coverage = |provider, recognized, codes: &[&str]| Coverage {
+            provider,
+            recognized,
+            issues: codes.iter().map(|code| ((*code).to_owned(), 1)).collect(),
+        };
+        let totals = history_totals(
+            &[
+                scope(Provider::Claude),
+                scope(Provider::Codex),
+                scope(Provider::Antigravity),
+            ],
+            &[
+                coverage(Provider::Claude, true, &["skippedSensitiveName"]),
+                coverage(Provider::Codex, true, &["unreadableEntry"]),
+                coverage(Provider::Antigravity, false, &[]),
+            ],
+            &[
+                entry(Provider::Claude, Some("/w/a"), 5),
+                entry(Provider::Claude, Some("/w/a"), 7),
+                entry(Provider::Claude, None, 1),
+                entry(Provider::Codex, Some("/w/a"), 3),
+            ],
+        );
+        // A source that could not be scanned records nothing.
+        assert_eq!(totals.len(), 2);
+        assert!(totals[0].complete);
+        assert_eq!(
+            totals[0].projects,
+            vec![(None, 1, 1), (Some("/w/a".to_owned()), 2, 12)]
+        );
+        assert!(!totals[1].complete);
+        assert_ne!(totals[0].scope, totals[1].scope);
     }
 
     #[test]
@@ -636,5 +831,133 @@ mod tests {
             .snapshot
             .as_ref()
             .map(|snapshot| snapshot.summary.clone())
+    }
+
+    #[test]
+    fn a_cleanup_releases_the_scan_lock_however_it_ends() {
+        let state = ScanState::default();
+        let early = |state: &ScanState| -> Result<(), String> {
+            let _guard = state.begin_cleanup()?;
+            Err("failed early".into())
+        };
+        assert!(early(&state).is_err());
+        assert!(!state.busy());
+
+        let caught = panic::catch_unwind(AssertUnwindSafe(|| {
+            let _guard = state.begin_cleanup().unwrap();
+            panic!("provider call panicked");
+        }));
+        assert!(caught.is_err());
+        assert!(!state.busy());
+
+        // Two cleanups compete: the second is refused while the first holds the guard.
+        let first = state.begin_cleanup().unwrap();
+        assert!(state.busy());
+        assert_eq!(
+            state.begin_cleanup().err().as_deref(),
+            Some("A cleanup is already running.")
+        );
+        drop(first);
+        assert!(state.begin_cleanup().is_ok());
+    }
+
+    #[test]
+    fn incomplete_coverage_is_classified_once() {
+        let coverage = |recognized, codes: &[&str]| Coverage {
+            provider: Provider::Codex,
+            recognized,
+            issues: codes.iter().map(|code| ((*code).to_owned(), 1)).collect(),
+        };
+        assert!(incomplete(&coverage(true, &[])).is_none());
+        assert!(incomplete(&coverage(true, &INFORMATIONAL)).is_none());
+        assert!(incomplete(&coverage(false, &[])).is_some());
+        for code in ["entryLimit", "depthLimit", "ioError", "brandNew"] {
+            let reason = incomplete(&coverage(true, &[code])).unwrap();
+            assert!(reason.contains(code), "{reason}");
+        }
+    }
+
+    /// Entries spread over many groups, with one large group and many equal sizes and
+    /// dates, so the sort has to fall back to IDs and paths.
+    fn synthetic(count: usize) -> Vec<Entry> {
+        (0..count)
+            .map(|index| {
+                let large = index % 2 == 0;
+                Entry {
+                    provider: Provider::Codex,
+                    conversation_id: format!("{:08x}-0000-0000-0000-{:012x}", index % 997, index),
+                    project: Some(if large {
+                        "/large".to_owned()
+                    } else {
+                        format!("/p{}", index % 500)
+                    }),
+                    bytes: (index % 7) as u64 * 1024,
+                    modified_at: Some(1_800_000_000 - (index % 13) as i64),
+                    paths: vec![format!("sessions/{index}.jsonl")],
+                    archived: None,
+                    mapping: Mapping::Recorded,
+                }
+            })
+            .collect()
+    }
+
+    fn query(project: &str, sort: Sort, offset: usize) -> Query {
+        Query {
+            scan_id: 1,
+            provider: Provider::Codex,
+            project: Some(project.to_owned()),
+            sort,
+            offset,
+        }
+    }
+
+    #[test]
+    fn pages_are_stable_complete_and_bounded() {
+        let entries = synthetic(10_000);
+        for sort in [Sort::Size, Sort::Modified] {
+            let mut seen = Vec::new();
+            let mut offset = Some(0);
+            while let Some(next) = offset {
+                let page = page(&entries, &query("/large", sort, next));
+                assert!(page.entries.len() <= PAGE_SIZE);
+                assert_eq!(page.total, 5_000);
+                seen.extend(page.entries.into_iter().map(|entry| entry.paths[0].clone()));
+                offset = page.next_offset;
+            }
+            assert_eq!(seen.len(), 5_000);
+            let unique: std::collections::HashSet<_> = seen.iter().collect();
+            assert_eq!(unique.len(), 5_000);
+            // The same query twice gives the same order.
+            let again = page(&entries, &query("/large", sort, 0));
+            assert_eq!(again.entries[0].paths, [seen[0].clone()]);
+        }
+        // An offset past the end returns an empty last page.
+        let past = page(&entries, &query("/large", Sort::Size, 1_000_000));
+        assert!(past.entries.is_empty());
+        assert_eq!(past.next_offset, None);
+        assert_eq!(page(&entries, &query("/none", Sort::Size, 0)).total, 0);
+    }
+
+    /// Times pages of a large in-memory snapshot. Not a pass/fail test:
+    /// `cargo test --release -p agenttrim -- --ignored --nocapture pagination_cost`
+    #[test]
+    #[ignore = "measurement; run on demand"]
+    fn pagination_cost() {
+        for count in [10_000, 100_000] {
+            let entries = synthetic(count);
+            for (label, project) in [("large group", "/large"), ("small group", "/p1")] {
+                let total = page(&entries, &query(project, Sort::Size, 0)).total;
+                let last = total.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE;
+                for (which, offset) in [("first", 0), ("last", last)] {
+                    let runs = 20;
+                    let start = std::time::Instant::now();
+                    for _ in 0..runs {
+                        std::hint::black_box(page(&entries, &query(project, Sort::Size, offset)));
+                    }
+                    let each = start.elapsed() / runs;
+                    println!("{count} entries, {label} ({total} rows), {which} page: {each:?}");
+                }
+            }
+        }
     }
 }

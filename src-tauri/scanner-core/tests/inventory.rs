@@ -681,3 +681,137 @@ fn dates_antigravity_conversations_by_their_summary() {
     assert_eq!(modified(ID_OTHER), Some((WRITTEN + 60) as i64));
     assert_eq!(modified(ID_INVALID), Some(COPIED as i64));
 }
+
+// Gemini CLI: a synthetic fixture of the documented layout (docs/research.md, "Candidate providers").
+const HASH_A: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const HASH_B: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+fn gemini_root() -> Temp {
+    let root = tempdir();
+    let chats = |hash: &str| root.path().join(hash).join("chats");
+    // Message content that must never be read: a scanner that opened the file would not
+    // change the result, so the test checks the measured length only.
+    write(
+        &chats(HASH_A).join("session-2026-11-30T10-16-92f625c6.json"),
+        b"{\"sessionId\":\"secret\"}",
+        120,
+    );
+    write(
+        &chats(HASH_A).join("session-2026-12-01T08-00-e086460b.json"),
+        b"{}",
+        30,
+    );
+    write(
+        &chats(HASH_B).join("session-2026-12-02T09-30-0a1b2c3d.json"),
+        b"{}",
+        50,
+    );
+    // Not sessions: input history, checkpoints, other files and folders.
+    write(&root.path().join(HASH_A).join("logs.json"), b"[]", 999);
+    write(&chats(HASH_A).join("checkpoint-tag.json"), b"{}", 999);
+    write(&chats(HASH_A).join("notes.txt"), b"", 999);
+    write(
+        &root.path().join("not-a-hash/chats/session-x.json"),
+        b"{}",
+        999,
+    );
+    root
+}
+
+#[test]
+fn measures_gemini_cli_sessions_without_project_metadata() {
+    let root = gemini_root();
+    let result = scan(
+        &[source(Provider::Gemini, root.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    assert!(result.sources[0].recognized);
+    let mut sizes: Vec<(String, u64)> = result
+        .entries
+        .iter()
+        .map(|entry| (entry.conversation_id.clone(), entry.bytes))
+        .collect();
+    sizes.sort();
+    assert_eq!(
+        sizes,
+        [
+            ("session-2026-11-30T10-16-92f625c6".to_owned(), 120),
+            ("session-2026-12-01T08-00-e086460b".to_owned(), 30),
+            ("session-2026-12-02T09-30-0a1b2c3d".to_owned(), 50),
+        ]
+    );
+    // The project hash cannot name a project: every session is Unassigned.
+    assert!(result.entries.iter().all(|entry| entry.project.is_none()
+        && matches!(entry.mapping, Mapping::ProviderUnverified)
+        && entry.modified_at.is_some()));
+    let first = result
+        .entries
+        .iter()
+        .find(|entry| entry.bytes == 120)
+        .unwrap();
+    assert_eq!(
+        first.paths,
+        [rel(&format!(
+            "{HASH_A}/chats/session-2026-11-30T10-16-92f625c6.json"
+        ))]
+    );
+}
+
+#[test]
+fn gemini_cli_exclusions_links_an_empty_folder_and_cancel() {
+    let root = gemini_root();
+    let mut excluded = source(Provider::Gemini, root.path());
+    excluded.exclusions = vec![PathBuf::from(HASH_B)];
+    let result = scan(&[excluded], &AtomicBool::new(false), |_, _| {}).unwrap();
+    assert_eq!(
+        result.entries.iter().map(|entry| entry.bytes).sum::<u64>(),
+        150
+    );
+
+    #[cfg(unix)]
+    {
+        let outside = tempdir();
+        write(
+            &outside.path().join("session-2026-01-01T00-00-aaaa.json"),
+            b"{}",
+            777,
+        );
+        symlink(
+            outside.path().join("session-2026-01-01T00-00-aaaa.json"),
+            root.path()
+                .join(HASH_B)
+                .join("chats/session-2026-01-01T00-00-aaaa.json"),
+        )
+        .unwrap();
+        let linked = scan(
+            &[source(Provider::Gemini, root.path())],
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap();
+        assert!(linked.entries.iter().all(|entry| entry.bytes != 777));
+        assert!(linked.sources[0].issues.contains_key("skippedLinkOrMount"));
+    }
+
+    let empty = tempdir();
+    let result = scan(
+        &[source(Provider::Gemini, empty.path())],
+        &AtomicBool::new(false),
+        |_, _| {},
+    )
+    .unwrap();
+    assert!(result.sources[0].recognized);
+    assert!(result.entries.is_empty());
+
+    let cancelled = AtomicBool::new(true);
+    assert!(
+        scan(
+            &[source(Provider::Gemini, root.path())],
+            &cancelled,
+            |_, _| {}
+        )
+        .is_err()
+    );
+}

@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "Storage inventory, provider-backed conversation cleanup and cleanup rules, local AgentTrim settings, and window dragging from the app chrome",
+  "description": "Storage inventory, provider-backed conversation cleanup and cleanup rules, local storage history, local AgentTrim settings, and window dragging from the app chrome",
   "windows": [
     "main"
   ],
@@ -15,11 +15,19 @@
     "allow-plan-cleanup",
     "allow-run-cleanup",
     "allow-plan-retention",
+    "allow-review-retention",
     "allow-run-retention",
+    "allow-simulate-retention",
     "allow-save-retention",
     "allow-save-project-rule",
     "allow-save-automation",
+    "allow-save-pin",
     "allow-run-auto-cleanup",
+    "allow-get-storage-history",
+    "allow-clear-storage-history",
+    "allow-list-cleanup-runs",
+    "allow-reveal-cleanup-backup",
+    "allow-get-recommendations",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "core:window:allow-start-dragging",

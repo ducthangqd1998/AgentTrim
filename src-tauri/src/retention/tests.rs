@@ -277,7 +277,7 @@ fn claude_cleanup_period_is_read_from_its_settings() {
     assert_eq!(claude_cleanup_days(root.path()), None);
 }
 
-/// S03: five conversations aged 1, 2, 3, 30 and 31 days at T.
+/// Five conversations aged 1, 2, 3, 30 and 31 days at T.
 fn aging_fixture() -> Vec<Entry> {
     [1, 2, 3, 30, 31]
         .iter()
@@ -348,7 +348,7 @@ fn a_reviewed_entry_the_rule_no_longer_selects_is_dropped() {
     assert!(still_selected(reviewed, &now_kept).is_empty());
 }
 
-// ---- S06: automatic runs skip incomplete scans ------------------------------------
+// ---- Automatic runs skip incomplete scans ------------------------------------
 
 fn coverage(provider: Provider, issues: &[&str]) -> agenttrim_scanner::Coverage {
     agenttrim_scanner::Coverage {

@@ -440,7 +440,7 @@ fn a_read_only_provider_is_never_cleaned_even_with_a_tool() {
     assert!(root.join(&relative).is_file());
 }
 
-/// S01: a folder that holds an excluded path is never moved, for every provider whose
+/// A folder that holds an excluded path is never moved, for every provider whose
 /// cleanup moves folders. A sibling whose name only starts like the exclusion is not
 /// protected.
 #[test]
@@ -546,7 +546,7 @@ fn a_job_with_every_conversation_excluded_is_blocked() {
     assert!(blocker(&job).unwrap().contains("excluded path"));
 }
 
-// ---- Codex: other threads a deletion can take along (S08) -------------------------
+// ---- Codex: other threads a deletion can take along -------------------------------
 
 const PARENT: &str = "019aa000-1111-7222-8333-000000000001";
 const CHILD: &str = "019aa000-1111-7222-8333-000000000002";

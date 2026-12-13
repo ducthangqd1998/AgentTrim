@@ -2,7 +2,7 @@
 //!
 //! Layout from the official docs (`~/.gemini/tmp/<project_hash>/chats/`) and a third-party
 //! description of file names (`session-<date>T<time>-<id>.json`); not yet checked against a
-//! real profile (docs/research.md, P01). Files are measured from metadata only: AgentTrim never
+//! real profile (docs/research.md, "Candidate providers"). Files are measured from metadata only: AgentTrim never
 //! opens them, so no message content is read. The project hash cannot be turned back into a
 //! path, so every session is Unassigned.
 

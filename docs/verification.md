@@ -39,7 +39,7 @@ Add variants for missing roots, empty or oversized headers, matching timestamps,
 - In the final integration pass, compare all views against the fixture, confirm provider data is intact, and review Tauri capabilities and CSP. If a provider layout differs, narrow the support claim or disable the affected adapter for that combination.
 - Run the build and fixture checks documented in the [README](../README.md#development-preview). Profile-based provider validation is still pending. Review results per OS before expanding support claims.
 
-## Pagination cost (R06, P04)
+## Pagination cost
 
 Measured on 2026-12-13 on an Apple M1 Pro with 16 GiB of memory, macOS 26 (Darwin 25.6), release build. Rerun with:
 
@@ -58,9 +58,9 @@ The fixture is generated in memory (`scan::tests::synthetic`): half the entries 
 
 Extra memory per call is one pointer per matching entry (about 400 KB for 50,000 rows) plus the 100 cloned rows of the page. `scan::tests::pages_are_stable_complete_and_bounded` checks that pages hold at most 100 rows, never repeat or skip an entry, keep their order across calls, and that an offset past the end returns an empty last page.
 
-**Decision (P04).** Keep the current approach. The scanner stops at 100,000 entries per source, and the worst case above stays near 12 ms, below what a user notices when opening a project. An immutable `Arc` snapshot or per-group index would add invalidation on every snapshot change for no visible gain. Revisit if a profile on slower hardware shows pages above 50 ms.
+**Decision.** Keep the current approach. The scanner stops at 100,000 entries per source, and the worst case above stays near 12 ms, below what a user notices when opening a project. An immutable `Arc` snapshot or per-group index would add invalidation on every snapshot change for no visible gain. Revisit if a profile on slower hardware shows pages above 50 ms.
 
-## Restore experiment (C03)
+## Restore experiment
 
 There is no Restore button. This experiment checks whether a cleanup could be undone from its backup, starting with Claude Code. It runs on fake data in temporary folders: `cargo test --manifest-path src-tauri/Cargo.toml restore_experiment` (`src-tauri/src/cleanup/restore_experiment.rs`).
 
@@ -80,7 +80,7 @@ There is no Restore button. This experiment checks whether a cleanup could be un
 
 | OS / provider | Claude Code | Codex | Antigravity |
 | --- | --- | --- | --- |
-| macOS 26 (Apple silicon) | Files: verified by the tests above. Claude Code itself resuming the restored session: not verified. | Not verified. Codex also removes its thread index entry; putting rollouts back may not make the thread list again (see S07). | Not verified. `agy conversations clean` may remove more than the files backed up. |
+| macOS 26 (Apple silicon) | Files: verified by the tests above. Claude Code itself resuming the restored session: not verified. | Not verified. Codex also removes its thread index entry; putting rollouts back may not make the thread list again (see [Codex thread deletion scope](research.md#codex-thread-deletion-scope)). | Not verified. `agy conversations clean` may remove more than the files backed up. |
 | Windows | Not run | Not run | Not run |
 | Linux | Not run | Not run | Not run |
 

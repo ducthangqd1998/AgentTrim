@@ -682,7 +682,7 @@ fn dates_antigravity_conversations_by_their_summary() {
     assert_eq!(modified(ID_INVALID), Some(COPIED as i64));
 }
 
-// Gemini CLI: a synthetic fixture of the documented layout (docs/research.md, P01).
+// Gemini CLI: a synthetic fixture of the documented layout (docs/research.md, "Candidate providers").
 const HASH_A: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const HASH_B: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 

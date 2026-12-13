@@ -51,11 +51,11 @@ The links below pin the public source inspected on 2026-11-20. Findings about im
 
 ## Codex thread deletion scope
 
-**Status: not verified (S07).** Checked on 2026-12-13, macOS 26 (Darwin 25.6), with no Codex CLI installed on the review machine and no isolated test profile. No personal Codex data was used. The ignored tests in `src-tauri/src/cleanup.rs` (`codex_deletes_a_thread_and_the_backup_keeps_it`, `codex_deletes_compressed_and_archived_threads`) still need a machine with the CLI.
+**Status: not verified.** Checked on 2026-12-13 on macOS 26 (Darwin 25.6), without a Codex CLI or an isolated test profile. No personal Codex data was used. The ignored tests in `src-tauri/src/cleanup/tests.rs` (`codex_deletes_a_thread_and_the_backup_keeps_it`, `codex_deletes_compressed_and_archived_threads`) still need a machine with the CLI.
 
 What is known from the app server documentation and the existing tests: `thread/delete` removes a thread's rollout and state records, and also removes threads it spawned, so a later request for one of those is refused as "no rollout found". What is not known: where a rollout records its parent (the `session_meta` record is the likely place), whether a descendant can live in another project or in `archived_sessions/`, and whether deletion recurses past one level.
 
-Because the scope is unproven, AgentTrim does not try to predict it (S08 safe branch). Before the first `thread/delete`, it hard-links every rollout under `sessions/` and `archived_sessions/` that is not in the selection into the backup, and refuses the whole cleanup if any of them cannot be backed up. After Codex returns, links to rollouts still in place are dropped; rollouts Codex removed stay in the backup and are reported by thread ID. A fake provider in the unit tests covers a parent with one child, a failed backup (no request is sent), and a thread with both an active and an archived file (requested and counted once).
+Because the scope is unproven, AgentTrim does not try to predict it. Before the first `thread/delete`, it hard-links every rollout under `sessions/` and `archived_sessions/` that is not in the selection into the backup, and refuses the whole cleanup if any of them cannot be backed up. After Codex returns, links to rollouts still in place are dropped; rollouts Codex removed stay in the backup and are reported by thread ID. A fake provider in the unit tests covers a parent with one child, a failed backup (no request is sent), and a thread with both an active and an archived file (requested and counted once).
 
 To verify, in a disposable `CODEX_HOME` with synthetic prompts:
 
@@ -66,7 +66,7 @@ To verify, in a disposable `CODEX_HOME` with synthetic prompts:
 
 AgentTrim's product hypothesis remains an inventory of where local storage goes. Try the [screen walkthroughs](ux.md) with compressed rollouts, Antigravity conversations that use several storage locations, and rows with incomplete project metadata.
 
-## Candidate providers (P01)
+## Candidate providers
 
 Researched 2026-12-13 from public documentation and community reports only. No candidate was installed, and no personal profile was read. "Verified" below would mean a disposable test profile produced the layout on a recorded version; no candidate has reached that yet. Reading a layout says nothing about whether deleting from it is safe: every candidate stays read-only until its own deletion experiment passes.
 
@@ -131,6 +131,6 @@ Researched 2026-12-13 from public documentation and community reports only. No c
 | Deletion | Not established. Users report automatic pruning after about 20 conversations. |
 | Sources | [Troubleshooting](https://docs.windsurf.com/troubleshooting/) · [Feature request on limits](https://windsurf.canny.io/feature-requests/p/title-remove-20-conversation-limit-or-provide-conversation-export-recovery-api) |
 
-### Choice for P02
+### First new source
 
 **Gemini CLI.** It has one file per session in a documented folder, so storage can be measured from file metadata with a synthetic fixture that anyone can rebuild, and its root sits beside the existing Antigravity support. The adapter is read-only and off by default; it counts files, groups by project hash as Unassigned, and never reads message content. The fixture follows the documented layout and is not yet checked against a real profile: until a disposable profile on a recorded version matches it, the UI labels the source as unverified. Copilot CLI is the next candidate; Cursor and Windsurf store conversations in shared or opaque databases and do not fit file-based measurement.

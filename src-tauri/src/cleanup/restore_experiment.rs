@@ -1,4 +1,4 @@
-//! C03 experiment: can a Claude Code cleanup be undone from its backup folder? Test-only: no
+//! Restore experiment: can a Claude Code cleanup be undone from its backup folder? Test-only: no
 //! Restore button exists. Everything runs on fake data in temporary folders.
 //!
 //! The procedure under test, `restore`, puts back every file of the backup's `claude/`

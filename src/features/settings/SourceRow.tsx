@@ -135,7 +135,12 @@ export function SourceRow({
       <div class="source-main">
         <ProviderIcon provider={source.provider} size={20} />
         <div class="source-copy">
-          <strong>{name}</strong>
+          <span class="source-title">
+            <strong>{name}</strong>
+            {!canClean(source.provider) && (
+              <span class="entry-tag">Read-only</span>
+            )}
+          </span>
           <code class="path" title={source.root}>
             {shortPath(source.root)}
           </code>
@@ -163,11 +168,9 @@ export function SourceRow({
       </div>
       <div class="source-meta">
         <SourceStatus enabled={source.enabled} coverage={coverage} />
-        {!canClean(source.provider) && (
+        {source.enabled && !canClean(source.provider) && (
           <p class="source-status">
-            Read-only: AgentTrim measures it and never deletes from it. Its
-            layout comes from public documentation and is not yet verified
-            against a real profile.
+            Read-only: AgentTrim measures it and never deletes from it.
           </p>
         )}
         {feedback && (

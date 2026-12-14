@@ -407,7 +407,7 @@ code {
 
 /* Push & Primary Buttons */
 .tb-btn {
-  min-height: 28px;
+  min-height: 30px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -464,7 +464,7 @@ code {
   z-index: 40;
 }
 .dropdown-trigger {
-  min-height: 28px;
+  min-height: 30px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -603,7 +603,7 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
+  min-height: 30px;
   width: 184px;
   padding: 0 6px 0 9px;
   border: 1px solid var(--control-border);
@@ -624,7 +624,7 @@ code {
 .tb-search input {
   width: 100%;
   min-width: 0;
-  height: 26px;
+  height: 28px;
   border: 0;
   outline: 0;
   background: transparent;
@@ -671,8 +671,10 @@ code {
 /* Segmented Control */
 .segment {
   display: inline-flex;
+  align-items: stretch;
   gap: 2px;
-  padding: 3px;
+  min-height: 30px;
+  padding: 2px;
   background: var(--subtle);
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
@@ -682,7 +684,8 @@ code {
   align-items: center;
   gap: 5px;
   min-height: 24px;
-  padding: 3px 10px;
+  padding: 0 10px;
+  line-height: 1;
   border: 1px solid transparent;
   border-radius: var(--radius-xs);
   background: transparent;

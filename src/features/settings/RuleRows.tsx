@@ -204,11 +204,11 @@ export function RuleRow({
   const active = isActive(policy);
   const name = providerNames[provider];
   let preview = "";
-  if (!enabled) preview = "Source disabled.";
+  if (!enabled) preview = "Source disabled";
   else if (!active && !projectAges) preview = "";
-  else if (scanId === null) preview = "Scan to preview.";
+  else if (scanId === null) preview = "Scan to preview";
   else if (!plan) preview = "Checking…";
-  else if (!plan.count) preview = active ? "Nothing to delete." : "";
+  else if (!plan.count) preview = active ? "Nothing to delete" : "";
   else
     preview = `${plan.count.toLocaleString()} ${plan.count === 1 ? "conversation" : "conversations"} · ${formatSize(plan.bytes)} · ${plan.projects.length.toLocaleString()} ${plan.projects.length === 1 ? "project" : "projects"}`;
   if (plan && plan.excluded > 0)
@@ -221,8 +221,18 @@ export function RuleRow({
           policy.maxAgeDays !== null && policy.maxAgeDays >= ownAge
             ? " (overrides this limit)"
             : ""
-        }.`
+        }`
       : null;
+  const parts = [
+    preview,
+    plan && plan.overCap && policy.maxMib !== null
+      ? "Protected conversations stay above the limit"
+      : null,
+    inlineNote,
+  ].filter(Boolean);
+  const summaryText = parts.length
+    ? `${parts.join(" · ")}${parts[parts.length - 1]?.endsWith("…") ? "" : "."}`
+    : "";
   return (
     <li class="source-row rule-row">
       <div class="source-main rule-main">
@@ -265,25 +275,10 @@ export function RuleRow({
           </span>
         </div>
       </div>
-      {(saving || preview || hasAction || inlineNote) && (
+      {(saving || summaryText || hasAction) && (
         <div class={`source-meta rule-meta${hasAction ? " has-action" : ""}`}>
           <p class="rule-preview" aria-live="polite">
-            {saving ? (
-              "Saving…"
-            ) : (
-              <>
-                {preview}
-                {plan && plan.overCap && policy.maxMib !== null && (
-                  <> · Protected conversations stay above the limit.</>
-                )}
-                {inlineNote && (
-                  <>
-                    {preview ? " · " : ""}
-                    {inlineNote}
-                  </>
-                )}
-              </>
-            )}
+            {saving ? "Saving…" : summaryText}
           </p>
           {hasAction && (
             <button

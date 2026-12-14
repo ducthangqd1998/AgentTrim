@@ -53,6 +53,7 @@ import type {
   Policy,
   ProjectRule,
   Provider,
+  Recommendations,
   Settings,
   Sort,
   Theme,
@@ -62,6 +63,11 @@ import { CoverageList } from "./components/CoverageList";
 import { CleanupHistory } from "./features/history/CleanupHistory";
 import { StorageTrends } from "./features/history/StorageTrends";
 import { Suggestions } from "./features/projects/Suggestions";
+import {
+  activeSuggestionSummary,
+  SuggestionDetail,
+  suggestionTitle,
+} from "./features/projects/SuggestionDetail";
 import { CleanupSimulator } from "./features/settings/CleanupSimulator";
 import { SelectOption, Dropdown } from "./components/Dropdown";
 import { ProviderIcon } from "./components/ProviderIcon";
@@ -162,6 +168,7 @@ export function App() {
     );
     if (!found) return;
     setView("projects");
+    setReviewingSuggestions(null);
     setGroup(found);
   }
   async function saveRule(project: string, rule: ProjectRule | null) {
@@ -175,6 +182,8 @@ export function App() {
   );
   const [sourcesOpen, setSourcesOpen] = useState(true);
   const [projectsOpen, setProjectsOpen] = useState(true);
+  const [reviewingSuggestions, setReviewingSuggestions] =
+    useState<Recommendations | null>(null);
   const [savingAppearance, setSavingAppearance] = useState(false);
   const scanButton = useRef<HTMLButtonElement>(null);
   const detailHeading = useRef<HTMLHeadingElement>(null);
@@ -195,14 +204,16 @@ export function App() {
     } else if (key === "f" && report) {
       event.preventDefault();
       setView("projects");
+      setReviewingSuggestions(null);
       setGroup(null);
       requestAnimationFrame(() => searchInput.current?.focus());
     } else if (key === ",") {
       event.preventDefault();
       setView("settings");
-    } else if (key === "[" && view === "projects" && group) {
+    } else if (key === "[" && view === "projects" && (group || reviewingSuggestions)) {
       event.preventDefault();
-      setGroup(null);
+      if (group) setGroup(null);
+      else setReviewingSuggestions(null);
     }
   };
   useEffect(() => {
@@ -254,6 +265,20 @@ export function App() {
   useEffect(() => {
     if (groupId) detailHeading.current?.focus();
   }, [groupId]);
+
+  const suggestionScanId = reviewingSuggestions?.scanId ?? null;
+  useEffect(() => {
+    if (suggestionScanId !== null) detailHeading.current?.focus();
+  }, [suggestionScanId]);
+
+  useEffect(() => {
+    if (
+      reviewingSuggestions &&
+      (!report || report.scanId !== reviewingSuggestions.scanId)
+    ) {
+      setReviewingSuggestions(null);
+    }
+  }, [report?.scanId]);
 
   /** Starts a scan; the browser preview's sample groups do not exist in a real one. */
   function scan(
@@ -349,6 +374,7 @@ export function App() {
             aria-current={view === "projects" ? "page" : undefined}
             onClick={() => {
               setView("projects");
+              setReviewingSuggestions(null);
               setGroup(null);
               setProvider("all");
             }}
@@ -405,12 +431,16 @@ export function App() {
                       key={id}
                       class="tree-row"
                       aria-current={
-                        view === "projects" && !group && provider === id
+                        view === "projects" &&
+                        !group &&
+                        !reviewingSuggestions &&
+                        provider === id
                           ? "true"
                           : undefined
                       }
                       onClick={() => {
                         setView("projects");
+                        setReviewingSuggestions(null);
                         setGroup(null);
                         setProvider(id);
                       }}
@@ -458,6 +488,7 @@ export function App() {
                         aria-current={active ? "true" : undefined}
                         onClick={() => {
                           setView("projects");
+                          setReviewingSuggestions(null);
                           setGroup(item);
                         }}
                       >
@@ -492,6 +523,40 @@ export function App() {
                   <span>Overview</span>
                 </button>
               </nav>
+            ) : reviewingSuggestions ? (
+              <nav class="breadcrumb" aria-label="Breadcrumb">
+                <button
+                  class="breadcrumb-link"
+                  title={`Back to Storage Overview (${modKey}[)`}
+                  aria-keyshortcuts={`${modAria}+[`}
+                  onClick={() => setReviewingSuggestions(null)}
+                >
+                  <ArrowLeft size={13} aria-hidden="true" />
+                  <span>Storage Overview</span>
+                </button>
+                {(() => {
+                  const summary = activeSuggestionSummary(
+                    reviewingSuggestions,
+                    provider,
+                  );
+                  return summary.active ? (
+                    <span class="breadcrumb-current">
+                      <h1
+                        ref={detailHeading}
+                        tabIndex={-1}
+                        class="breadcrumb-title"
+                      >
+                        {suggestionTitle(summary.active)}
+                      </h1>
+                      {summary.count > 0 && (
+                        <span class="breadcrumb-meta num">
+                          {formatSize(summary.bytes)}
+                        </span>
+                      )}
+                    </span>
+                  ) : null;
+                })()}
+              </nav>
             ) : (
               <span class="toolbar-title" {...dragRegion}>
                 {provider === "all"
@@ -503,7 +568,7 @@ export function App() {
           </div>
 
           <div class="toolbar-right">
-            {view === "projects" && !group && report && (
+            {view === "projects" && !group && !reviewingSuggestions && report && (
               <>
                 <Dropdown
                   label="Filter by provider"
@@ -651,7 +716,6 @@ export function App() {
                   <div class="setting-row">
                     <div class="setting-copy">
                       <strong>Theme</strong>
-                      <p>Follow system appearance or pick an explicit theme.</p>
                     </div>
                     <div class="segment" role="group" aria-label="Theme">
                       {themeOptions.map(({ id, label, icon: Icon }) => (
@@ -675,10 +739,6 @@ export function App() {
                   <div class="setting-row">
                     <div class="setting-copy">
                       <strong>Accent color</strong>
-                      <p>
-                        Highlight color for buttons, selections, and active
-                        controls.
-                      </p>
                     </div>
                     <Dropdown
                       label="Accent color"
@@ -698,8 +758,7 @@ export function App() {
                     <span class="setting-copy">
                       <strong>Transparency</strong>
                       <span class="muted-caption">
-                        Translucent sidebar and toolbar. Off uses opaque
-                        surfaces.
+                        Translucent sidebar and toolbar.
                       </span>
                     </span>
                     <input
@@ -739,11 +798,11 @@ export function App() {
                     />
                   ))}
                 </ul>
-                <p class="settings-footnote">
-                  {desktop
-                    ? "Read-only scans. Exclusions match paths inside each folder."
-                    : "Open the desktop app to change folders or start a scan."}
-                </p>
+                {!desktop && (
+                  <p class="settings-footnote">
+                    Open the desktop app to change folders or start a scan.
+                  </p>
+                )}
                 {desktop && (
                   <div class="settings-card scan-on-open">
                     <label class="setting-row">
@@ -779,10 +838,7 @@ export function App() {
                     <div class="setting-row">
                       <div class="setting-copy">
                         <strong>Storage history</strong>
-                        <p>
-                          Daily totals kept on this computer for trends.
-                          Sources, rules and scan results are not affected.
-                        </p>
+                        <p>Daily totals for trends; scans and rules stay.</p>
                       </div>
                       <button
                         type="button"
@@ -935,6 +991,26 @@ export function App() {
                   : undefined
               }
             />
+          ) : reviewingSuggestions && report ? (
+            <SuggestionDetail
+              key={reviewingSuggestions.scanId}
+              recommendations={reviewingSuggestions}
+              initialProvider={provider}
+              heading={detailHeading}
+              hideHeader
+              busy={
+                scanning
+                  ? "Wait for the scan to finish"
+                  : report.restored
+                    ? "Scan again before deleting: these results are from an earlier session"
+                    : null
+              }
+              onOpenProject={openProject}
+              onCleaned={(result) => {
+                setReviewingSuggestions(null);
+                void scan(cleanupNotice(result));
+              }}
+            />
           ) : report ? (
             <div class="overview-view">
               <h1 class="sr-only">Storage overview</h1>
@@ -977,8 +1053,11 @@ export function App() {
               {desktop && !demo && !report.restored && (
                 <Suggestions
                   scanId={report.scanId}
+                  totalBytes={report.bytes}
+                  provider={provider}
                   busy={scanning ? "Wait for the scan to finish" : null}
                   onOpenProject={openProject}
+                  onOpenReview={(recs) => setReviewingSuggestions(recs)}
                   onCleaned={(result) => void scan(cleanupNotice(result))}
                 />
               )}

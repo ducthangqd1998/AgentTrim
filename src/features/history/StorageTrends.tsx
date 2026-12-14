@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { CircleAlert } from "lucide-preact";
+import { ChevronRight, CircleAlert } from "lucide-preact";
 import {
   formatChange,
   formatSize,
@@ -15,6 +15,7 @@ import type {
   Provider,
   StorageTrends as Trends,
 } from "../../inventory";
+import { Dropdown, type SelectOption } from "../../components/Dropdown";
 import { ProviderIcon } from "../../components/ProviderIcon";
 
 type Load =
@@ -67,6 +68,15 @@ export function StorageTrends({
     );
   }, [days, provider, demo]);
 
+  const providerOptions: SelectOption<Provider | "all">[] = [
+    { value: "all", label: "All providers" },
+    ...providers.map((id) => ({
+      value: id,
+      label: providerNames[id],
+      provider: id,
+    })),
+  ];
+
   return (
     <section
       class="settings-block history-block"
@@ -86,23 +96,13 @@ export function StorageTrends({
               </button>
             ))}
           </div>
-          <label class="history-filter">
-            <span class="sr-only">Provider</span>
-            <select
-              value={provider ?? "all"}
-              onChange={(event) => {
-                const value = (event.target as HTMLSelectElement).value;
-                setProvider(value === "all" ? null : (value as Provider));
-              }}
-            >
-              <option value="all">All providers</option>
-              {providers.map((id) => (
-                <option key={id} value={id}>
-                  {providerNames[id]}
-                </option>
-              ))}
-            </select>
-          </label>
+          <Dropdown
+            label="Provider"
+            value={provider ?? "all"}
+            options={providerOptions}
+            align="right"
+            onChange={(value) => setProvider(value === "all" ? null : value)}
+          />
         </div>
       </div>
       <div class="settings-card history-card" aria-live="polite">
@@ -150,73 +150,124 @@ function TrendsBody({
       BigInt(day.bytes as string) > top ? BigInt(day.bytes as string) : top,
     1n,
   );
+  const latest = recorded[recorded.length - 1];
   const missing = trends.days.length - recorded.length;
+  const manyDays = trends.days.length > 10;
+  const midIndex = Math.floor((trends.days.length - 1) / 2);
   return (
     <>
-      <p class="history-change">
-        {trends.change ? (
-          <>
-            <strong>{formatChange(trends.change.bytes)}</strong>{" "}
-            <span class="muted-caption">
-              from {shortDay(trends.change.from)} to{" "}
-              {shortDay(trends.change.to)}
-            </span>
-          </>
-        ) : (
-          <span class="muted-caption">
-            Not enough complete scans in the last {days} days to compare.
-          </span>
-        )}
-      </p>
+      <div class="history-summary">
+        <div class="history-change">
+          {trends.change ? (
+            <>
+              <strong>{formatChange(trends.change.bytes)}</strong>
+              <span class="muted-caption">
+                from {shortDay(trends.change.from)} to{" "}
+                {shortDay(trends.change.to)}
+              </span>
+            </>
+          ) : (
+            <>
+              <strong class="num">
+                {formatSize(latest.bytes as string)}
+              </strong>
+              <span class="muted-caption">
+                Not enough complete scans in the last {days} days to compare.
+              </span>
+            </>
+          )}
+        </div>
+        <span class="history-coverage num">
+          {recorded.length} of {trends.days.length} days
+        </span>
+      </div>
       <div
-        class="history-chart"
+        class={`history-chart-frame${manyDays ? " dense" : ""}`}
         role="img"
         aria-label={`Daily storage, ${recorded.length} of ${trends.days.length} days recorded. The table below has every value.`}
       >
-        {trends.days.map((day) => (
-          <span
-            key={day.day}
-            class={`history-bar${day.bytes === null ? " missing" : ""}${day.complete ? "" : " partial"}`}
-            style={
+        <div class="history-yaxis" aria-hidden="true">
+          <span>{formatSize(max.toString())}</span>
+          <span>0</span>
+        </div>
+        <div class="history-chart">
+          {trends.days.map((day, index) => {
+            const showAxis =
+              !manyDays ||
+              index === 0 ||
+              index === midIndex ||
+              index === trends.days.length - 1;
+            const heightPct =
               day.bytes === null
-                ? undefined
-                : {
-                    height: `${Math.max(2, Number((BigInt(day.bytes) * 100n) / max))}%`,
-                  }
-            }
-            title={`${shortDay(day.day)}: ${day.bytes === null ? "no scan" : formatSize(day.bytes)}`}
-          />
-        ))}
+                ? 0
+                : Math.max(4, Number((BigInt(day.bytes) * 100n) / max));
+            return (
+              <div
+                key={day.day}
+                class="history-col"
+                title={`${shortDay(day.day)}: ${day.bytes === null ? "no scan" : formatSize(day.bytes)}`}
+              >
+                <div class="history-bar-slot">
+                  <span
+                    class={`history-bar${day.bytes === null ? " missing" : ""}${day.complete ? "" : " partial"}`}
+                    style={
+                      day.bytes === null
+                        ? undefined
+                        : { height: `${heightPct}%` }
+                    }
+                  />
+                </div>
+                <span
+                  class={`history-axis-label${showAxis ? "" : " hidden-tick"}`}
+                  aria-hidden="true"
+                >
+                  {showAxis ? shortDay(day.day) : ""}
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
-      {missing > 0 && (
-        <p class="muted-caption">
-          {missing} {missing === 1 ? "day has" : "days have"} no scan and{" "}
-          {missing === 1 ? "is" : "are"} left out, not counted as zero.
-        </p>
-      )}
-      <details class="history-table">
-        <summary>Daily values</summary>
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">Day (UTC)</th>
-              <th scope="col">Storage</th>
-            </tr>
-          </thead>
-          <tbody>
-            {trends.days.map((day) => (
-              <tr key={day.day}>
-                <th scope="row">{shortDay(day.day)}</th>
-                <td>
-                  {day.bytes === null
-                    ? "No scan"
-                    : `${formatSize(day.bytes)}${day.complete ? "" : " (incomplete scan)"}`}
-                </td>
+      <div class="history-meta-row">
+        <details class="history-table">
+          <summary>
+            <ChevronRight
+              size={13}
+              class="entry-chevron"
+              aria-hidden="true"
+            />
+            <span>Daily values</span>
+          </summary>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Day (UTC)</th>
+                <th scope="col" class="col-num">
+                  Storage
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
+            </thead>
+            <tbody>
+              {trends.days.map((day) => (
+                <tr key={day.day}>
+                  <th scope="row">{shortDay(day.day)}</th>
+                  <td class="col-num">
+                    {day.bytes === null
+                      ? "No scan"
+                      : `${formatSize(day.bytes)}${day.complete ? "" : " (incomplete scan)"}`}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+        {missing > 0 && (
+          <p class="history-missing-note muted-caption">
+            {missing} {missing === 1 ? "day has" : "days have"} no scan and{" "}
+            {missing === 1 ? "is" : "are"} left out, not counted as zero.
+          </p>
+        )}
+      </div>
       {trends.providers.length > 0 && (
         <GrowthList title="By provider" rows={trends.providers} />
       )}

@@ -68,98 +68,100 @@ export function CleanupHistory({
   return (
     <section class="settings-block history-block" aria-labelledby="runs-title">
       <h2 id="runs-title">Cleanup history</h2>
-      <div class="settings-card history-card">
-        {error && (
-          <div class="inline-alert warning" role="status">
-            <CircleAlert size={14} aria-hidden="true" />
-            <span>{error}</span>
-          </div>
-        )}
-        {runs === null ? (
-          !error && <p class="muted-caption">Loading cleanups…</p>
-        ) : runs.length === 0 ? (
-          <p class="muted-caption">No cleanups yet.</p>
-        ) : (
-          <ul class="run-list">
-            {runs.map((run) => (
-              <li key={run.id} class="run-row">
-                <div class="run-main">
-                  <ProviderIcon provider={run.provider} />
-                  <div>
-                    <strong>
-                      {triggerNames[run.trigger]} ·{" "}
-                      {providerNames[run.provider]}
-                    </strong>
-                    <p class="muted-caption">{formatDate(run.at)}</p>
+      <div class="settings-card history-runs-card">
+        <div class="history-card">
+          {error && (
+            <div class="inline-alert warning" role="status">
+              <CircleAlert size={14} aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+          {runs === null ? (
+            !error && <p class="muted-caption">Loading cleanups…</p>
+          ) : runs.length === 0 ? (
+            <p class="muted-caption">No cleanups yet.</p>
+          ) : (
+            <ul class="run-list">
+              {runs.map((run) => (
+                <li key={run.id} class="run-row">
+                  <div class="run-main">
+                    <ProviderIcon provider={run.provider} />
+                    <div>
+                      <strong>
+                        {triggerNames[run.trigger]} ·{" "}
+                        {providerNames[run.provider]}
+                      </strong>
+                      <p class="muted-caption">{formatDate(run.at)}</p>
+                    </div>
                   </div>
-                </div>
-                <p class="run-counts">
-                  {run.deleted.toLocaleString()}{" "}
-                  {run.deleted === 1 ? "conversation" : "conversations"} removed
-                  {run.failed > 0 && `, ${run.failed.toLocaleString()} failed`}
-                  {run.skipped > 0 &&
-                    `, ${run.skipped.toLocaleString()} left alone`}
-                  {" · "}
-                  <span title="Size of the conversations moved. Disk space returns when the backup is deleted or the Trash is emptied.">
-                    {formatSize(run.bytes)} moved to backup
-                  </span>
-                </p>
-                <div class="run-backup">
-                  {run.backup === null ? (
-                    <span class="muted-caption">No backup recorded.</span>
-                  ) : run.backup.kind === "trash" ? (
-                    <span class="muted-caption">
-                      In the Trash as “{run.backup.name}”.
+                  <p class="run-counts">
+                    {run.deleted.toLocaleString()}{" "}
+                    {run.deleted === 1 ? "conversation" : "conversations"} removed
+                    {run.failed > 0 && `, ${run.failed.toLocaleString()} failed`}
+                    {run.skipped > 0 &&
+                      `, ${run.skipped.toLocaleString()} left alone`}
+                    {" · "}
+                    <span title="Size of the conversations moved. Disk space returns when the backup is deleted or the Trash is emptied.">
+                      {formatSize(run.bytes)} moved to backup
                     </span>
-                  ) : (
-                    <>
+                  </p>
+                  <div class="run-backup">
+                    {run.backup === null ? (
+                      <span class="muted-caption">No backup recorded.</span>
+                    ) : run.backup.kind === "trash" ? (
                       <span class="muted-caption">
-                        In a backup folder in AgentTrim's data folder.
+                        In the Trash as “{run.backup.name}”.
                       </span>
-                      <button
-                        type="button"
-                        class="link-btn"
-                        onClick={async () => {
-                          setRevealError(null);
-                          try {
-                            await revealer(run.id);
-                          } catch (failure) {
-                            setRevealError({
-                              id: run.id,
-                              message: toIpcError(failure).message,
-                            });
-                          }
-                        }}
-                      >
-                        <FolderOpen size={13} aria-hidden="true" /> Show backup
-                      </button>
-                    </>
-                  )}
-                  {revealError?.id === run.id && (
-                    <span class="feedback-error" role="alert">
-                      {revealError.message}
-                    </span>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-        {more && runs && (
-          <button
-            type="button"
-            class="pill-btn"
-            disabled={loading}
-            onClick={() => void load(runs[runs.length - 1].id)}
-          >
-            {loading ? "Loading…" : "Show older"}
-          </button>
-        )}
+                    ) : (
+                      <>
+                        <span class="muted-caption">
+                          In a backup folder in AgentTrim's data folder.
+                        </span>
+                        <button
+                          type="button"
+                          class="link-btn"
+                          onClick={async () => {
+                            setRevealError(null);
+                            try {
+                              await revealer(run.id);
+                            } catch (failure) {
+                              setRevealError({
+                                id: run.id,
+                                message: toIpcError(failure).message,
+                              });
+                            }
+                          }}
+                        >
+                          <FolderOpen size={13} aria-hidden="true" /> Show backup
+                        </button>
+                      </>
+                    )}
+                    {revealError?.id === run.id && (
+                      <span class="feedback-error" role="alert">
+                        {revealError.message}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {more && runs && (
+            <button
+              type="button"
+              class="pill-btn"
+              disabled={loading}
+              onClick={() => void load(runs[runs.length - 1].id)}
+            >
+              {loading ? "Loading…" : "Show older"}
+            </button>
+          )}
+        </div>
+        <p class="history-card-footer">
+          Sizes are what each cleanup moved into its backup. Disk space comes
+          back once you empty the Trash or delete the backup folder.
+        </p>
       </div>
-      <p class="settings-footnote">
-        Sizes are what each cleanup moved into its backup. Disk space comes back
-        once you empty the Trash or delete the backup folder.
-      </p>
     </section>
   );
 }
